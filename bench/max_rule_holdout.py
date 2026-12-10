@@ -55,6 +55,8 @@ def offline_vs_inrun(trace: Path) -> dict:
         elif typ == "nomination_aggregate" and p.get("binding"):
             aggs[p["call_id"]] = (m["t_utc"], p)
             order.append(p["call_id"])
+        elif typ == "nomination_trimmed":
+            raise RuntimeError("D107: nomination_trimmed in this trace; this tool rebuilds from sent nominations, not the accepted ones")
         elif typ == "nominate":
             noms[(m.get("sender") or m.get("from"), p["call_id"])] = (m["t_utc"], p)
         elif typ == "selfish_reference":

@@ -55,6 +55,9 @@ REQUIRED = {
     "idle_reference": ("asset_id", "call_id", "window", "net_kw"),
     # D110 (owner, Nov 23; under quiet_counts): an asset's recorded site load, battery idle, per step (metering only)
     "site_net": ("asset_id", "window", "net_kw"),
+    # D107 (owner, Nov 23; under nomination_power_check: trim): the accepted schedule of a nomination the exchange
+    # trimmed to granted power, to its sender only, sent only when at least one step was trimmed
+    "nomination_trimmed": ("ref_msg_id", "call_id", "window", "kw", "max_kw", "steps_trimmed"),
     # D62 (Leaning): the modeled response and acting-alone paths for one binding call's stage, the relayed real-time
     # prices, and the per-agent accrual the exchange sends at the closing tick
     "modeled_response": ("asset_id", "call_id", "window", "p_net_kw", "p_discharge_kw", "p_soc_end_kwh", "q_net_kw",
@@ -76,13 +79,14 @@ REQUIRED = {
 # Sent only by the exchange
 EXCHANGE_TYPES = {"award", "suspend", "settle", "reject", "nomination_aggregate", "imbalance", "clearing_report",
                   "rebound", "need_cleared", "gate_prices", "cap_rebase", "zone_room", "peak_price",
-                  "peak_settle", "guarantee_accrual", "delivery_record", "zone_rows", "zone_price", "zone_settle"}
+                  "peak_settle", "guarantee_accrual", "delivery_record", "zone_rows", "zone_price", "zone_settle",
+                  "nomination_trimmed"}
 
 REJECT_CODES = ("outside_mandate", "over_demonstrated_limit", "already_sold", "after_gate_closure",
                 "not_registered", "unauthorized_sender", "bad_message",
                 "sender_mismatch", "direct_delivery", "malformed",       # these three: bus refusals (refusal_notice)
                 "infeasible_declaration",                                # D82, under declared_reference only
-                "over_power_nomination")                                 # Q-N10, under nomination_power_check
+                "over_power_nomination")                 # Q-N10, under nomination_power_check (refuse; trim: no idle ref)
 
 WINDOW_KEYS = ("start_utc", "end_utc")
 

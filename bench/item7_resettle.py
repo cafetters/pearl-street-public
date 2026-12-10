@@ -141,6 +141,8 @@ def window(run: str) -> dict:
             binding.append(p["call_id"])
             aggs[p["call_id"]] = p
             deadline[p["call_id"]] = m["t_utc"]
+        elif typ == "nomination_trimmed":
+            raise RuntimeError("D107: nomination_trimmed in this trace; this tool rebuilds from sent nominations, not the accepted ones")
         elif typ == "nominate":
             noms[(m.get("from") or m.get("sender"), p["call_id"])] = (m["t_utc"], p)      # the last one before the gate is binding
         elif typ == "selfish_reference":

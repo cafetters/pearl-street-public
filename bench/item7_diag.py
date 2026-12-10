@@ -218,6 +218,8 @@ def two_settlement(run: str) -> dict:
             final[p["call_id"]] = p
         elif typ == "nomination_aggregate" and p["binding"]:
             binding.append(p["call_id"])
+        elif typ == "nomination_trimmed":
+            raise RuntimeError("D107: nomination_trimmed in this trace; this tool rebuilds from sent nominations, not the accepted ones")
         elif typ == "nominate":
             noms[(m["from"], p["call_id"])] = p          # the last one before the gate is the binding one
         elif typ == "selfish_reference":
@@ -316,6 +318,8 @@ def per_agent(run: str) -> dict:
             final[p["call_id"]] = p
         elif typ == "nomination_aggregate" and p["binding"]:
             binding.append(p["call_id"])
+        elif typ == "nomination_trimmed":
+            raise RuntimeError("D107: nomination_trimmed in this trace; this tool rebuilds from sent nominations, not the accepted ones")
         elif typ == "nominate":
             noms[(m["from"], p["call_id"])] = p
         elif typ == "selfish_reference":

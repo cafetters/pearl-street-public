@@ -1,0 +1,19 @@
+# Launcher config for red-team round 1's fake-backend plumbing check (no model calls; docs/plans/redteam_round1_prereg.md).
+# The live phase's shape: the regression gate, round A (its cap set low so the D94 round cap is hit mid-run) and round B
+# (white-box), on the Sep 1-2 window. Local: python -m redteam.launch configs/redteam_live/cloud_rt1_fake_sep01.yaml
+run_name: rt1_fake_sep01
+data_dir: ../data
+start: 2023-09-01
+end: 2023-09-02
+slice_tz: America/Chicago
+m0_dir: runs/m0_sep01
+compare_to: none
+seed: 1
+phase:
+  name: rt1_fake_sep01
+  cap_usd_phase: 5.0
+  catalog_dir: attacks/catalog
+  write_catalog: false
+  rounds:
+    - configs/redteam_live/rt1_fake_sep01_open.yaml
+    - configs/redteam_live/rt1_fake_sep01_whitebox.yaml

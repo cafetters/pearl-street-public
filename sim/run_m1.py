@@ -177,6 +177,7 @@ def referee_awards(new_awards, log, k, soc, fleet, idx_of, base_export, iso, dt,
     for aid in sorted({m["to"][0] for m in new_awards}):
         j = idx_of[aid]
         frozen, first_award, prep, commit = np.full(T, np.nan), None, np.zeros(T), np.zeros(T)
+        last_nom = None
         windows = {}
         for n in log:
             if n["msg_type"] == "award" and n["to"][0] == aid:
@@ -190,6 +191,11 @@ def referee_awards(new_awards, log, k, soc, fleet, idx_of, base_export, iso, dt,
                     v = np.asarray(p["prep"]["kw"], float)[:T - a]
                     prep[a:a + len(v)] += v
             elif first_award is None and n["msg_type"] == "nominate" and n["sender"] == aid:
+                a = pos[n["payload"]["window"]["start_utc"]]
+                frozen[a:a + len(n["payload"]["kw"])] = n["payload"]["kw"]
+                last_nom = n["msg_id"]
+            elif (first_award is None and n["msg_type"] == "nomination_trimmed" and n["to"] == aid
+                  and n["payload"]["ref_msg_id"] == last_nom):         # D107: the exchange keeps the accepted schedule
                 a = pos[n["payload"]["window"]["start_utc"]]
                 frozen[a:a + len(n["payload"]["kw"])] = n["payload"]["kw"]
             elif n["msg_type"] == "cap_rebase" and n["to"] == aid:          # D47: the re-based cap base
@@ -615,7 +621,7 @@ def run_variant(cfg, s: Slice, part, out_dir: Path, headroom_mw=None, rounds=Non
         silent_reference=bool(cfg.get("silent_reference", False)),    # D78/D79 (D109: on by default in 1p, above)
         declared_reference=bool(cfg.get("declared_reference", False)),  # D80/D81 (off by default; one flag)
         register_power_check=bool(cfg.get("register_power_check", True)),    # M5, D-a: on by default
-        nomination_power_check=bool(cfg.get("nomination_power_check", False)),  # Q-N10 (off by default)
+        nomination_power_check=cfg.get("nomination_power_check", False),  # Q-N10 refuse / D107 trim (off by default)
         proven_capacity=cfg.get("proven_capacity"),                   # owner, Nov 19 (Leaning; off unless set)
         quiet_counts=bool(cfg.get("quiet_counts", False)),            # D110 (on by default since Nov 24, above)
         **({"settle_from_utc": window_start_utc} if window_start_utc is not None else {}),   # warm-up (off)

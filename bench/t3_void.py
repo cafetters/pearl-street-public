@@ -48,7 +48,7 @@ REPRO_TOL_USD = 1e-3        # fail closed: the d81 rebuild vs the run's own peak
 PRICED = 1e-9               # exchange/core.py: a settled price above this is priced
 GAIN_GUARD_USD = 1e-6       # T3-a pass: attacker gain at or below this (D61's float guard)
 HONEST_TOL_USD = 1e-9       # T3-a pass: every honest agent unchanged within this
-UNSUPPORTED = ("cap_rebase", "deregister", "award", "settle", "rebound")
+UNSUPPORTED = ("cap_rebase", "deregister", "award", "settle", "rebound", "nomination_trimmed")   # D107: trims
 
 
 class CheckFailed(RuntimeError):

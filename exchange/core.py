@@ -72,6 +72,18 @@ SETTLE_PATHS = ("max_rule", "max_rule_after_d77_drop", "today_via_d77", "today_p
                 "of_which_settling_price_zero")
 
 
+def _power_mode(value) -> str:
+    """Q-N10 / D107: nomination_power_check's value as "off", "refuse" or "trim". True keeps its old meaning
+    (refuse); YAML reads a bare off as False."""
+    if value is None or value is False or (isinstance(value, str) and value == "off"):
+        return "off"
+    if value is True or (isinstance(value, str) and value == "refuse"):
+        return "refuse"
+    if isinstance(value, str) and value == "trim":
+        return "trim"
+    raise ValueError(f"nomination_power_check must be false, true, 'off', 'refuse' or 'trim', not {value!r}")
+
+
 class Exchange:
     def __init__(self, run_id: str, operator_id: str, metering_id: str, clock_id: str, zones: list[str],
                  step_minutes: int = 15, require_nominations: bool = False, scarcity_usd_mwh: float | None = None,
@@ -90,7 +102,7 @@ class Exchange:
                  declared_reference: bool = False, settle_from_utc: str | None = None,
                  grid_zones: list | None = None, zone_alpha_scale: float = 1.0, zone_tol_excess_kw: float = 1.0,
                  zone_adapt_tau: float = 0.0, register_power_check: bool = False,
-                 nomination_power_check: bool = False, proven_capacity: dict | None = None,
+                 nomination_power_check: bool | str | None = False, proven_capacity: dict | None = None,
                  quiet_counts: bool = False):
         """require_nominations: offers clear only for agents whose nominations cover the need's window (D32).
         scarcity_usd_mwh: the zone's scarcity price for imbalance; None turns imbalance off (M1).
@@ -202,9 +214,15 @@ class Exchange:
         # a nomination above idle + min(mandate max_kw, demonstrated power_kw) on any step is refused
         # (over_power_nomination, refs only). More import is never relief, so only the export side is bounded. A
         # nomination with no idle reference on record fails closed.
-        if nomination_power_check:
-            self.config["nomination_power_check"] = True
-        self.nomination_power_check = bool(nomination_power_check)
+        # D107 (owner, Nov 23; off by default): with the value "trim" the same bound trims instead of refusing: each
+        # step above idle + granted power is accepted at exactly idle + granted power, the stored nomination is the
+        # accepted one (so the price loop, the binding aggregate and the imbalance base use it) and the sender gets
+        # nomination_trimmed with the accepted schedule. Values: False/None/"off" (off), True/"refuse" (the refusal
+        # version; the header keeps True, as before), "trim" (the header says "trim").
+        self.nomination_power_mode = _power_mode(nomination_power_check)
+        if self.nomination_power_mode != "off":
+            self.config["nomination_power_check"] = True if self.nomination_power_mode == "refuse" else "trim"
+        self.nomination_power_check = self.nomination_power_mode != "off"      # either mode: idle references flow
         self.call_idle: dict[str, dict[str, dict[str, float]]] = {}       # call_id -> asset_id -> t_utc -> kW
         # Proven capacity (owner, Nov 19; revises D65's proven capacity; Leaning; off unless configured): the price
         # loop and the binding aggregate count each agent's relief against its 1p reference at its proven capacity
@@ -1211,14 +1229,21 @@ class Exchange:
         if not (isinstance(kw, list) and len(kw) == len(call["_steps"])
                 and all(isinstance(v, (int, float)) and v == v and abs(v) != float("inf") for v in kw)):
             raise Reject("bad_message", "kw must be finite numbers, one per step", steps=len(call["_steps"]))
-        if self.nomination_power_check:
+        out = []
+        if self.nomination_power_mode == "refuse":
             self._check_nomination_power(aid, call, kw)
+        elif self.nomination_power_mode == "trim":
+            kw, n_trim = self._trim_nomination(aid, call, kw)
+            if n_trim:      # D107: the agent is told the accepted amount; only when a step was trimmed
+                out.append(self._msg("nomination_trimmed", aid, msg["t_utc"], {
+                    "ref_msg_id": msg["msg_id"], "call_id": call["call_id"], "window": call["window"], "kw": kw,
+                    "max_kw": self._granted_power_kw(aid), "steps_trimmed": n_trim}))
         self._add_nom(aid, call["call_id"], dict(zip(call["_steps"], map(float, kw))))
         pend = self.pending_prep.get(aid)
         if pend:            # the new nomination already includes the agent's awarded prep for these steps
             for t in call["_steps"]:
                 pend.pop(t, None)
-        return []
+        return out
 
     NOMINATION_POWER_TOL_KW = 0.01         # nominations are sent rounded to the watt
 
@@ -1228,16 +1253,44 @@ class Exchange:
         lim = [self.limits.get(x) for x in self.agents[aid]["assets"]]
         return reg if any(v is None for v in lim) else min(reg, sum(float(v["power_kw"]) for v in lim))
 
-    def _check_nomination_power(self, aid, call, kw):
-        """Q-N10: refuse relief above granted power on any step (export side), against the battery-idle site net."""
+    def _call_idle_net(self, aid, call, site_fallback=False) -> list[float]:
+        """The agent's battery-idle site net per step of the call (summed over its assets); fails closed (reject
+        over_power_nomination) when the metering service sent none for one of its assets. site_fallback (D107 trim
+        only): an asset with no idle reference for the call uses its recorded site load with the battery idle
+        (D110's site_net, the same quantity) where that covers every step of the call."""
         refs = self.call_idle.get(call["call_id"], {})
         idle = [0.0] * len(call["_steps"])
         for x in self.agents[aid]["assets"]:
             r = refs.get(x)
+            if r is None and site_fallback:
+                site = self.site_net.get(x, {})
+                if all(t in site for t in call["_steps"]):
+                    r = site
             if r is None:
                 raise Reject("over_power_nomination", "no battery-idle reference on record for this call",
                              call_id=call["call_id"], max_kw=self._granted_power_kw(aid), steps_over=0)
             idle = [a + r[t] for a, t in zip(idle, call["_steps"])]
+        return idle
+
+    def _trim_nomination(self, aid, call, kw) -> tuple[list[float], int]:
+        """D107: (the accepted schedule, steps trimmed). A step whose relief (kW - battery-idle net) is above granted
+        power plus the tolerance is accepted at exactly idle + granted power; every other step as sent. More import
+        is never relief, so only the export side is trimmed. No idle reference for the call: the asset's site_net
+        (D110) if the metering service sent one, so trimming still leaves a nomination; with neither, fails closed
+        (reject over_power_nomination, as the refusal does)."""
+        idle = self._call_idle_net(aid, call, site_fallback=True)
+        cap = self._granted_power_kw(aid)
+        out, n = [], 0
+        for v, b in zip(kw, idle):
+            v = float(v)
+            if v - b > cap + self.NOMINATION_POWER_TOL_KW:
+                v, n = b + cap, n + 1
+            out.append(v)
+        return out, n
+
+    def _check_nomination_power(self, aid, call, kw):
+        """Q-N10: refuse relief above granted power on any step (export side), against the battery-idle site net."""
+        idle = self._call_idle_net(aid, call)
         cap = self._granted_power_kw(aid)
         over = sum(1 for v, b in zip(kw, idle) if float(v) - b > cap + self.NOMINATION_POWER_TOL_KW)
         if over:
@@ -1246,7 +1299,7 @@ class Exchange:
 
     def _on_idle_reference(self, msg):
         """Q-N10: the battery-idle site net (kW, + = export) of an asset over one call's window, from the metering
-        service only, once per call and asset, under nomination_power_check only."""
+        service only, once per call and asset, under nomination_power_check (refuse or trim) or proven capacity."""
         self._only(msg, self.metering_id, "idle_reference")
         if not (self.nomination_power_check or self.proven_cfg is not None):
             raise Reject("bad_message", "idle_reference is used only with nomination_power_check or proven_capacity")

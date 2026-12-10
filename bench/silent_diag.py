@@ -71,6 +71,8 @@ def load(run_dir) -> dict:
                 r["pp"][(p["call_id"], p["round"])] = (t, p["price_usd_mwh"], p["shift_kw"], p["rho"])
                 if p["final"]:
                     r["pp_final"][p["call_id"]] = json.dumps(p, sort_keys=True)
+            elif typ == "nomination_trimmed":
+                raise RuntimeError("D107: nomination_trimmed in this trace; this tool rebuilds from sent nominations, not the accepted ones")
             elif typ == "nominate":
                 r["noms"][frm].append((t, p["call_id"], p["kw"]))
             elif typ == "selfish_reference":

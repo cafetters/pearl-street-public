@@ -63,7 +63,9 @@ def final_prox(run: str, d: dict) -> dict:
         for line in f:
             m = json.loads(line)
             p = m["payload"]
-            if m["msg_type"] == "nominate" and p["call_id"] in calls and p["call_id"] not in final:
+            if m["msg_type"] == "nomination_trimmed":
+                raise RuntimeError("D107: nomination_trimmed in this trace; this tool rebuilds from sent nominations, not the accepted ones")
+            elif m["msg_type"] == "nominate" and p["call_id"] in calls and p["call_id"] not in final:
                 last_nom[p["call_id"]][m["from"]] = (pos[p["window"]["start_utc"]], p["kw"])
             elif m["msg_type"] == "peak_price" and p["call_id"] in calls and p["final"] and p["call_id"] not in final:
                 final[p["call_id"]] = p

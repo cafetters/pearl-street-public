@@ -5,7 +5,8 @@ summed nominations, and what each quiet agent-step counted as; compare with what
 
 <run_dir> holds summary.json and one exchange_h*/trace.jsonl. The trace is replayed message by message: accepted
 nominate, register, selfish_reference, idle_reference and site_net messages (a message the exchange rejected is
-dropped), deregistrations, and the exchange's nomination_aggregate and peak_price outputs.
+dropped; one the exchange trimmed under D107 counts at the accepted schedule its nomination_trimmed gives),
+deregistrations, and the exchange's nomination_aggregate and peak_price outputs.
 
 Two sums are rebuilt, because their inputs are all in the trace:
   nomination_aggregate  each published total is recomputed from the agents' latest nominations plus, for a quiet
@@ -97,6 +98,7 @@ def rebuild(run_dir) -> dict:
                               "values, not nominations)")
         agent_assets: dict[str, list[str]] = {}
         latest: dict[str, dict[str, float]] = defaultdict(dict)
+        last_nom: dict[str, str] = {}                # D107: each agent's latest accepted nominate msg_id
         inactive: set[str] = set()
         calls: dict[str, list[str]] = {}
         targets: dict[str, float] = {}
@@ -143,6 +145,14 @@ def rebuild(run_dir) -> dict:
                 targets.update(zip(_steps(p["window"]), p["target_kw"]))
             elif typ == "nominate" and frm in agent_assets:
                 latest[frm].update(zip(calls.get(p["call_id"], _steps(p["window"])), map(float, p["kw"])))
+                last_nom[frm] = m.get("msg_id")
+            elif typ == "nomination_trimmed" and frm == "exchange" and m.get("to") in agent_assets:
+                # D107: the exchange stored the accepted schedule, not the one sent; it answers that agent's latest
+                # accepted nominate, else the rebuild can't place it
+                if p.get("ref_msg_id") is None or p["ref_msg_id"] != last_nom.get(m["to"]):
+                    raise CheckFailed(f"nomination_trimmed {m.get('msg_id')} does not answer {m['to']}'s latest "
+                                      "nomination")
+                latest[m["to"]].update(zip(calls.get(p["call_id"], _steps(p["window"])), map(float, p["kw"])))
             elif typ == "selfish_reference" and frm == metering:
                 sref[p["call_id"]][p["asset_id"]] = dict(zip(_steps(p["window"]), map(float, p["net_kw"])))
             elif typ == "idle_reference" and frm == metering:
