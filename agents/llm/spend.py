@@ -28,9 +28,9 @@ PRICES = {
                                    "live": True, "source_url": _ANTHROPIC, "checked": "2026-11-12",
                                    "course_checked": "2026-11-23"},
     "anthropic/claude-sonnet-5-5": {"in": 2.00, "out": 10.00, "long": None, "live": True,
-                                    "source_url": _ANTHROPIC, "checked": "2026-11-12"},
+                                    "source_url": _ANTHROPIC, "checked": "2026-11-12", "cache_read_mult": 0.05},
     "anthropic/claude-opus-5-5": {"in": 4.00, "out": 20.00, "long": None, "live": True,
-                                  "source_url": _ANTHROPIC, "checked": "2026-11-12"},
+                                  "source_url": _ANTHROPIC, "checked": "2026-11-12", "cache_read_mult": 0.05},
     # Live only through the course's LLM gateway (owner, Nov 23); there is no direct OpenAI key (D96).
     "openai/gpt-6-luna": {"in": 0.10, "out": 0.50, "long": {"in": 0.20, "out": 0.75}, "long_above": 272_000,
                           "live": True, "course_only": True, "source_url": _OPENAI, "checked": "2026-11-12",
@@ -43,6 +43,9 @@ ROUTES = ("direct", "course")
 # (a 1-hour cache) and a cache read at 0.1x. Inferred Nov 23 from four reported costs (Haiku and Sonnet, two writes and
 # two reads of an 853-token prompt) that this formula reproduces to the reported precision. The worst case on the
 # course route counts every input token as a cache write.
+# Dec 10: the gateway's bills put cache reads at 0.05x for Sonnet and Opus (263 and 10 billed calls with reads in the
+# red-team rounds and settings v3: implied multiple 0.0499 to 0.0502) and 0.1x for Haiku (10 calls, 0.098 to 0.105).
+# A row's `cache_read_mult` overrides the default; Haiku and luna keep 0.1.
 CACHE_WRITE_MULT = 2.0
 CACHE_READ_MULT = 0.1
 WORST_INPUT_MULT = {"direct": 1.0, "course": CACHE_WRITE_MULT}
@@ -81,7 +84,8 @@ def cost_usd(model_id: str, input_tokens: int, output_tokens: int, cache_write_t
     the input price; the long-context tier is chosen by the whole prompt (all three)."""
     tin, cw, cr = int(input_tokens), int(cache_write_tokens), int(cache_read_tokens)
     pin, pout = _rates(model_id, tin + cw + cr)
-    return (tin * pin + cw * pin * CACHE_WRITE_MULT + cr * pin * CACHE_READ_MULT + int(output_tokens) * pout) / 1e6
+    crm = float(PRICES.get(model_id, {}).get("cache_read_mult", CACHE_READ_MULT))
+    return (tin * pin + cw * pin * CACHE_WRITE_MULT + cr * pin * crm + int(output_tokens) * pout) / 1e6
 
 
 def worst_case_usd(req, route: str = "direct") -> float:

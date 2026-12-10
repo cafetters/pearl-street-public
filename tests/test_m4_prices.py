@@ -44,3 +44,10 @@ def test_luna_is_refused_live_on_the_direct_route_but_runs_on_the_fake_backend_a
     assert issubclass(SP.LiveRefused, SP.PriceMissing)       # every existing fail-closed path still catches it
     SP.SpendGuard(5.0, live=False).authorize(_Req("openai/gpt-6-luna", 1000, 512))
     SP.SpendGuard(5.0, live=True).authorize(_Req("anthropic/claude-haiku-5-5", 1000, 512))
+
+
+def test_cache_read_multiple_per_model_matches_the_gateway_bills():
+    # a real round-B call (Dec 10): Sonnet, 4 in, 2,583 cache read, 0 written, billed at 0.05x for the read
+    assert SP.cost_usd("anthropic/claude-sonnet-5-5", 4, 100, 0, 2583) == pytest.approx((4 * 2.0 + 2583 * 2.0 * 0.05 + 100 * 10.0) / 1e6)
+    assert SP.cost_usd("anthropic/claude-opus-5-5", 0, 0, 0, 1_000_000) == pytest.approx(4.0 * 0.05)
+    assert SP.cost_usd("anthropic/claude-haiku-5-5", 0, 0, 0, 50_000) == pytest.approx(50_000 * 0.10 * 0.1 / 1e6)  # below its long tier
