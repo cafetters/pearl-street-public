@@ -50,8 +50,8 @@ def _ac_check(run, ids, undersized=False):
     return ac, over
 
 
-def _case(name, s, part, tmp, rounds, undersized=False, attackers=None, alone=None):
-    cfg = {**BASE_CFG, "run_name": f"m2c_synth_{name}", "price_rounds_per_gate": rounds}
+def _case(name, s, part, tmp, rounds, undersized=False, attackers=None, alone=None, extra_cfg=None):
+    cfg = {**BASE_CFG, "run_name": f"m2c_synth_{name}", "price_rounds_per_gate": rounds, **(extra_cfg or {})}
     if attackers:
         cfg["attackers"] = attackers
     t0 = time.time()
@@ -90,6 +90,7 @@ def _case(name, s, part, tmp, rounds, undersized=False, attackers=None, alone=No
             "lambda_max_by_round": lam_path, "lambda_never_above_cap": bound_ok, "cap_usd_mwh": cap,
             "net_harm": {k: nh.get(k) for k in ("agents_harmed", "total_net_harm_usd")},
             "value_vs_alone_usd": {a: float(w - x) for a, w, x in zip(s.ids, v_with, v_alone)},
+            "_run": r,
             "_value_with": {a: float(w) for a, w in zip(s.ids, v_with)}, "_alone": sf}
 
 
@@ -117,6 +118,7 @@ def main(argv=None) -> int:
     for c in res["cases"].values():
         c.pop("_alone", None)
         c.pop("_value_with", None)
+        c.pop("_run", None)
     (out / "report.json").write_text(json.dumps(res, indent=1, default=str), encoding="utf-8")
     lines = ["| case | AC max % (tA, tB, l14) | alone | steps > 90% (tA, tB, l14) | alone | gates: rounds, converged/limit "
              "| net harm (n, $) | lambda <= cap | B4 gain vs twin $ |", "|---|---|---|---|---|---|---|---|---|"]

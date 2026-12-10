@@ -24,8 +24,36 @@ component x (reference load - metered load), so a schedule equal to its referenc
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 
 PTDF_MIN = 0.05
+# D99 exploration (Dec 9, report only; docs/research/2026-12-09-d99-convergence.md): the experimental zone_step block.
+# Absent (None) means today's behaviour exactly. Keys: warm_day (bool), shift_scale (0..1), ema (0..<1), dimin_a0 (> 0),
+# dimin_decay (> 0).
+ZONE_STEP_KEYS = {"warm_day", "shift_scale", "ema", "dimin_a0", "dimin_decay"}
+_ISO = "%Y-%m-%dT%H:%M:%SZ"
+
+
+def check_zone_step(cfg):
+    """Validate the experimental zone_step block; returns a plain dict (or None when absent)."""
+    if cfg is None:
+        return None
+    if not isinstance(cfg, dict) or not cfg:
+        raise ValueError("zone_step must be a non-empty dict")
+    bad = set(cfg) - ZONE_STEP_KEYS
+    if bad:
+        raise ValueError(f"zone_step: unknown keys {sorted(bad)}")
+    out = dict(cfg)
+    if "shift_scale" in out and not 0.0 <= float(out["shift_scale"]) <= 1.0:
+        raise ValueError("zone_step.shift_scale must be in [0, 1]")
+    if "ema" in out and not 0.0 <= float(out["ema"]) < 1.0:
+        raise ValueError("zone_step.ema must be in [0, 1)")
+    for k in ("dimin_a0", "dimin_decay"):
+        if k in out and not float(out[k]) > 0:
+            raise ValueError(f"zone_step.{k} must be > 0")
+    if ("dimin_a0" in out) != ("dimin_decay" in out):
+        raise ValueError("zone_step: dimin_a0 and dimin_decay go together")
+    return out
 
 
 @dataclass
@@ -52,6 +80,7 @@ class ZoneBook:
     alpha: float                                   # $/kW-step per kW of excess flow (base step)
     adapt_tau: float | None = None                 # residual-balancing-style step per element; None: fixed step
     alpha_range: tuple = (1e-3, 1e6)               # adaptive steps stay within base x these factors
+    zone_step: dict | None = None                  # experimental (Dec 9 exploration); None: unchanged
     elements: dict = field(init=False)
     lam: dict = field(init=False)                  # key -> step -> $/kW-step
     _dir: dict = field(init=False)                 # key -> step -> sign of the flow at the last update
@@ -66,24 +95,34 @@ class ZoneBook:
         self.alpha_k: dict = {}                     # per element, set from the base step at the first update
         self._was_over: dict = {k: False for k in self.elements}
         self.dlam: dict = {k: {} for k in self.elements}   # last round's lambda change per step (for the shift)
+        self.zone_step = check_zone_step(self.zone_step)
+        self._raw: dict = {k: {} for k in self.elements}   # zone_step.ema: the undamped dual-ascent iterate
 
     def norm2(self, k: str) -> float:
         """||row_k||^2 over the element's members (the weighted analogue of arm C's N)."""
         return sum(r * r for r in self.elements[k].rows.values())
 
-    def set_rho(self, rho: float) -> None:
+    def set_rho(self, rho: float, factor: float = 1.0) -> None:
         """ADMM's step for a weighted coupling row: alpha_k = rho / ||row_k||^2 (arm C's alpha = rho / N when every
-        row weight is 1)."""
+        row weight is 1). factor: the experimental diminishing schedule's multiplier (1.0 otherwise)."""
         self.alpha = float(rho)
         for k in self.elements:
             n2 = self.norm2(k)
-            self.alpha_k[k] = self.alpha / n2 if n2 > 0 else 0.0
+            self.alpha_k[k] = self.alpha * factor / n2 if n2 > 0 else 0.0
+
+    def dimin_factor(self, rnd: int) -> float:
+        """zone_step dimin_a0 / dimin_decay: the step multiplier at a gate's round rnd (1-based); 1.0 when unset."""
+        zs = self.zone_step or {}
+        if "dimin_a0" not in zs:
+            return 1.0
+        return float(zs["dimin_a0"]) / (1.0 + (rnd - 1) / float(zs["dimin_decay"]))
 
     def shift_unit_kw(self, k: str, t: str) -> float:
         """kW per unit of (-direction x row): the last lambda change over (alpha_k ||row_k||^2), the zone analogue of
         arm C's centre shift (pi_new - pi_old) / (alpha N)."""
         a, n2 = self.alpha_k.get(k, 0.0), self.norm2(k)
-        return self.dlam[k].get(t, 0.0) / (a * n2) if a > 0 and n2 > 0 else 0.0
+        scale = float((self.zone_step or {}).get("shift_scale", 1.0))
+        return scale * self.dlam[k].get(t, 0.0) / (a * n2) if a > 0 and n2 > 0 else 0.0
 
     def member_shift_kw(self, asset: str, k: str, t: str) -> float:
         """The asset's prox-centre shift for element k at t, kW of more injection (less load): moving every member by
@@ -133,9 +172,23 @@ class ZoneBook:
                     a = max(lo, a / self.adapt_tau)
                 self.alpha_k[k] = a
             self._was_over[k] = over
+            zs = self.zone_step
             for t in steps:
+                if zs is None:
+                    old = self.lam[k].get(t, 0.0)
+                    self.lam[k][t] = min(cap, max(0.0, old + a * ex[t] * 1000.0))
+                    self.dlam[k][t] = self.lam[k][t] - old
+                    continue
+                if t not in self.lam[k] and zs.get("warm_day"):     # a step's first price: yesterday's same step
+                    prev = (datetime.strptime(t, _ISO) - timedelta(days=1)).strftime(_ISO)
+                    if prev in self.lam[k]:
+                        self.lam[k][t] = self.lam[k][prev]
+                        self._raw[k][t] = self._raw[k].get(prev, self.lam[k][prev])
                 old = self.lam[k].get(t, 0.0)
-                self.lam[k][t] = min(cap, max(0.0, old + a * ex[t] * 1000.0))
+                raw = min(cap, max(0.0, self._raw[k].get(t, old) + a * ex[t] * 1000.0))
+                self._raw[k][t] = raw
+                w = float(zs.get("ema", 0.0))
+                self.lam[k][t] = w * old + (1.0 - w) * raw
                 self.dlam[k][t] = self.lam[k][t] - old
             out[k] = worst
         return out

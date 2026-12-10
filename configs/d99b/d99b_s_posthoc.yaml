@@ -1,0 +1,19 @@
+# D99 option (b) exploration (report only): POST-HOC addendum in docs/plans/d99_option_b_prereg.md, declared after
+# the pilot was seen and before these ran; do not edit.
+# Synthetic grid only: data_dir, start, end, slice_tz and m0_dir are for bench.cloud_queue's checks; nothing reads them.
+run_name: d99b_s_posthoc
+data_dir: ../data
+start: '2023-01-12'
+end: '2023-01-13'
+slice_tz: America/Chicago
+m0_dir: runs/m0_jan12
+compare_to: none
+seed: 1
+jobs:
+- designed:b_price_eta
+- designed:b_centre_eta
+- designed:b_centre_eta_rb
+- designed:b_centre_eta_rb_ac
+- undersized:b_price_eta
+- undersized:b_centre_eta
+- undersized:b_centre_eta_rb

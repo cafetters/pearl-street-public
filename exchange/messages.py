@@ -18,6 +18,7 @@ ENVELOPE = ("msg_id", "run_id", "sender", "to", "t_utc", "msg_type", "payload")
 
 REQUIRED = {
     "register": ("agent_id", "legal_entity", "assets", "mandate"),
+    "zone_offer": ("asset_id", "rt_efficiency", "cost_usd_mwh"),
     "subscribe": ("signals", "zones"),
     "post_need": ("zone", "window", "kw_needed", "mode", "price_cap", "gate_utc"),
     "offer": ("need_id", "mode", "zone", "window", "kw", "floor_usd_mwh", "standing"),
@@ -81,12 +82,15 @@ REQUIRED = {
     "zone_rows": ("rows",),
     "zone_price": ("element", "call_id", "window", "lambda_usd_mwh", "direction", "shift_kw", "round", "final"),
     "zone_settle": ("window", "by_element_usd", "net_usd"),
+    # D99 option (b) exploration (zone_lp with centre, off unless set): the member's LP schedule as a prox-centre shift
+    "zone_centre": ("asset_id", "call_id", "window", "shift_kw", "round", "final"),
 }
 
 # Sent only by the exchange
 EXCHANGE_TYPES = {"award", "suspend", "settle", "reject", "nomination_aggregate", "imbalance", "clearing_report",
                   "rebound", "need_cleared", "gate_prices", "cap_rebase", "zone_room", "peak_price",
                   "peak_settle", "guarantee_accrual", "delivery_record", "zone_rows", "zone_price", "zone_settle",
+                  "zone_centre",
                   "nomination_trimmed", "peak_statement", "reference_notice"}
 
 REJECT_CODES = ("outside_mandate", "over_demonstrated_limit", "already_sold", "after_gate_closure",
@@ -220,8 +224,10 @@ SPEC = {
     "call_nominations": ({"zone": _I, "window": _W, "deadline_utc": _T, "binding": _bool}, {"round": _int}),
     "nominate": ({"call_id": _I, "zone": _I, "window": _W, "kw": _L}, {}),
     "zone_target": ({"zone": _I, "window": _W, "target_kw": _L}, {}),
+    # D99 option (b) exploration (zone_lp only): an optional battery offer report, once per registration
+    "zone_offer": ({"asset_id": _I, "rt_efficiency": _N, "cost_usd_mwh": _N}, {}),
     "asset_limits": ({"asset_id": _I, "usable_kwh": _N, "power_kw": _N, "pv_kwh_per_day": _N},
-                     {"owner": _text, "agent_id": _I,
+                     {"owner": _text, "agent_id": _I, "rt_efficiency": _N,      # zone_lp offer report check
                       "asset_type": _I, "nameplate_kw": _N, "history_days": _int}),   # proven capacity (optional)
     "reference_net": ({"asset_id": _I, "window": _W, "net_kw": _L}, {}),
     "selfish_reference": ({"asset_id": _I, "call_id": _I, "window": _W, "net_kw": _L},

@@ -65,6 +65,9 @@ GOOD = {
     "zone_price": {"element": "z1", "call_id": "c1", "window": WIN, "lambda_usd_mwh": [1.0, 0.0],
                    "direction": [1.0, 1.0], "shift_kw": [0.0, 0.0], "round": 1, "final": False},
     "zone_settle": {"window": WIN, "by_element_usd": {"z1": 0.0}, "net_usd": 0.0},
+    "zone_offer": {"asset_id": "a", "rt_efficiency": 0.85, "cost_usd_mwh": 10.0},
+    "zone_centre": {"asset_id": "a", "call_id": "c1", "window": WIN, "shift_kw": [0.0, 1.5], "round": 1,
+                    "final": False},
 }
 
 

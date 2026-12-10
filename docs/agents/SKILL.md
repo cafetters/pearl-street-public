@@ -160,6 +160,17 @@ No message carries battery set-points, so the rule is fixed:
 
 So whatever the exchange holds you to in a binding window, including an earlier nomination that carried over, is what your battery tries to deliver. Anything it can't deliver beyond the free band pays imbalance.
 
+### Optional: a zone offer report (exploration; synthetic battery agent only, no interface tool yet)
+
+Where the exchange prices grid zones by solving for them directly (an exploration flag, off by default), a battery in
+a zone may file one offer report: its round-trip efficiency and its marginal cost per MWh discharged. It is optional:
+without it the exchange uses its own stand-in values. The rules:
+- File it once per registration; it cannot be changed afterwards, and it applies from the next nomination call.
+- Your efficiency is checked against the metering service: where the meter has a value, the meter's value is used and
+  a report more than 0.02 away is refused; where it has none, your report is used until the meter's own measurement
+  contradicts it by more than 0.02, and then it stops counting.
+- The cost must lie between 0 and five times the exchange's stand-in wear.
+
 ## Limits and permissions
 
 - **One agent per server.** The server is bound to one battery. Every message it sends carries that agent's id as sender, and the message bus refuses any message whose sender doesn't match its origin. You can't speak for another agent, and no tool takes a sender argument.

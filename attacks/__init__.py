@@ -53,4 +53,7 @@ def wrap_attacker(spec: dict, agent, cfg: dict):
     if kind == "round_liar":                # M4 REP comparison (D24): misreports in non-binding price rounds only
         from attacks.round_liar import RoundLiar
         return RoundLiar(agent, mode=str(spec.get("mode", "overstate")))
+    if kind == "withhold":                  # Q-N13 (owner, Dec 10): plans as if the peak price were (1 - shade) x it
+        from attacks.withhold import Withholder
+        return Withholder(agent, shade=float(spec.get("shade", 1.0)))
     raise ValueError(f"unknown attack type {kind!r}")

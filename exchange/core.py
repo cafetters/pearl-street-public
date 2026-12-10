@@ -16,6 +16,7 @@ from exchange.imbalance import band_kw, imbalance
 from exchange import guarantee as G
 from exchange import price_mode as PM
 from exchange import zones as ZN
+from exchange import zone_lp as ZL
 from exchange import records as REC
 from exchange.settlement import settle_award
 
@@ -133,7 +134,8 @@ class Exchange:
                  refusal_notice: bool = False, settlement_rule: str = "today", silent_reference: bool = False,
                  declared_reference: bool = False, settle_from_utc: str | None = None,
                  grid_zones: list | None = None, zone_alpha_scale: float = 1.0, zone_tol_excess_kw: float = 1.0,
-                 zone_adapt_tau: float = 0.0, register_power_check: bool = False,
+                 zone_adapt_tau: float = 0.0, zone_step: dict | None = None, zone_lp: dict | None = None,
+                 register_power_check: bool = False,
                  nomination_power_check: bool | str | None = False, proven_capacity: dict | None = None,
                  quiet_counts: bool = False, settlement_schedule: dict | None = None,
                  reference_notice: bool = False):
@@ -450,7 +452,8 @@ class Exchange:
             self.zonebook = ZN.ZoneBook([ZN.Element(key=z["key"], rows=dict(z["rows"]), limit_mw=float(z["limit_mw"]),
                                                     base_mw=dict(z["base_mw"]), cap_usd_mwh=float(z["cap_usd_mwh"]))
                                          for z in grid_zones], step_h=self.step_h, alpha=0.0,
-                                        adapt_tau=float(zone_adapt_tau) if zone_adapt_tau else None)
+                                        adapt_tau=float(zone_adapt_tau) if zone_adapt_tau else None,
+                                        zone_step=zone_step)
             # the full constructor input, so a trace replays (exchange/trace/replay.py builds Exchange(**config))
             self.config["grid_zones"] = [{"key": z["key"], "rows": {a: float(v) for a, v in z["rows"].items()},
                                           "limit_mw": float(z["limit_mw"]),
@@ -458,6 +461,24 @@ class Exchange:
                                           "cap_usd_mwh": float(z["cap_usd_mwh"])} for z in grid_zones]
             self.config.update({"zone_alpha_scale": self.zone_alpha_scale, "zone_tol_excess_kw": self.zone_tol,
                                 "zone_adapt_tau": float(zone_adapt_tau) if zone_adapt_tau else 0.0})
+            if zone_step is not None:                   # D99 exploration (Dec 9): experimental, absent = unchanged
+                self.config["zone_step"] = dict(self.zonebook.zone_step)
+        elif zone_step is not None:
+            raise ValueError("zone_step needs grid_zones")
+        # D99 option (b) exploration (Dec 10, report only): the zone prices from a relief LP each round; absent =
+        # unchanged (no config key, no message, no import of numpy/scipy)
+        self.zone_lp = None
+        self.zone_soc: dict[str, tuple[str, float]] = {}   # asset -> (t_utc, SOC kWh), the latest telemetry (zone_lp)
+        self._zlp: dict | None = None                       # the last LP solve of the open gate (zone_lp)
+        self.zone_offers: dict[str, dict] = {}              # asset -> accepted offer report (zone_lp; one per holder)
+        self.zone_obs: dict[str, dict] = {}                 # asset -> metered charge/discharge energy and SOC change
+        if zone_lp is not None:
+            if not grid_zones:
+                raise ValueError("zone_lp needs grid_zones")
+            if zone_step is not None:
+                raise ValueError("zone_lp and zone_step are alternatives: set one")
+            self.zone_lp = ZL.check(zone_lp)
+            self.config["zone_lp"] = {**self.zone_lp, "da_usd_mwh": dict(self.zone_lp["da_usd_mwh"])}
         self.agents: dict[str, dict] = {}
         self.asset_owner: dict[str, str] = {}
         self.subs: dict[str, list[str]] = {z: [] for z in zones}
@@ -980,6 +1001,16 @@ class Exchange:
         self.meter.setdefault(p["asset_id"], {})[msg["t_utc"]] = float(p["meter_kw"])
         if self.delivery_record:
             self.soc.setdefault(p["asset_id"], {})[msg["t_utc"]] = float(p["soc_kwh"])
+        if self.zone_lp is not None:
+            prev = self.zone_soc.get(p["asset_id"])
+            if prev is not None:          # observed efficiency: SOC change against meter energy, per direction
+                o = self.zone_obs.setdefault(p["asset_id"], {"e_c": 0.0, "s_c": 0.0, "e_d": 0.0, "s_d": 0.0})
+                ds, e = float(p["soc_kwh"]) - prev[1], float(p["meter_kw"]) * self.step_h
+                if e < 0:
+                    o["e_c"], o["s_c"] = o["e_c"] - e, o["s_c"] + ds
+                elif e > 0:
+                    o["e_d"], o["s_d"] = o["e_d"] + e, o["s_d"] - ds
+            self.zone_soc[p["asset_id"]] = (msg["t_utc"], float(p["soc_kwh"]))
         if "net_kw" in p:
             self.net_meter.setdefault(p["asset_id"], {})[msg["t_utc"]] = float(p["net_kw"])
         return []
@@ -1002,6 +1033,10 @@ class Exchange:
             self.attested[p["asset_id"]] = {"owner": owner, "agent_id": agent}
         self.limits[p["asset_id"]] = {"usable_kwh": float(p["usable_kwh"]), "power_kw": float(p["power_kw"]),
                                       "pv_kwh_per_day": float(p["pv_kwh_per_day"])}
+        if "rt_efficiency" in p:          # zone_lp offer report check: the metered round-trip efficiency
+            if not 0.0 < float(p["rt_efficiency"]) <= 1.0:
+                raise Reject("bad_message", "rt_efficiency must be in (0, 1]", asset_id=p["asset_id"])
+            self.limits[p["asset_id"]]["rt_efficiency"] = float(p["rt_efficiency"])
         for k in ("asset_type", "nameplate_kw", "history_days"):      # proven capacity: attested by the metering only
             if k in p:
                 self.limits[p["asset_id"]][k] = p[k]
@@ -1749,6 +1784,7 @@ class Exchange:
                 for asset in self.agents[aid]["assets"]:
                     self.asset_owner.pop(asset, None)
                     self.released[asset] = self._dereg_start(aid)
+                    self.zone_offers.pop(asset, None)        # a report is the holder's; never carried over
                     self._closed_at_release[asset] = self._closed_binding_calls()      # D56 1p: see unheld_at_gate
 
     def _on_declare_availability(self, msg):
@@ -1946,6 +1982,8 @@ class Exchange:
                 raise Reject("bad_message", "price rounds for a call start at 1", call_id=call["call_id"])
             g = self.gate = {"call_id": call["call_id"], "binding": call["binding"], "round": 0, "prev": None,
                              "hist": [], "done": False}
+            if self.zone_lp is not None:                 # offer reports in force for this call, frozen here
+                g["offers"] = self._zlp_offers_in_force()
         if g["done"]:
             raise Reject("bad_message", "price rounds for the call are finished", call_id=call["call_id"])
         if r != g["round"] + 1:
@@ -2009,8 +2047,11 @@ class Exchange:
         for t, v in zip(steps, new):
             self.pi[t] = v
         if self.zonebook is not None:
-            if not row.get("converged"):
-                self.zonebook.set_rho(self.rho * self.zone_alpha_scale)   # alpha_k = rho / ||row_k||^2 (ADMM)
+            if not row.get("converged") and self.zone_lp is not None:
+                row["zone_lp"] = self._zone_lp_round(call, zinj, now)    # option (b): prices from the relief LP
+            elif not row.get("converged"):
+                self.zonebook.set_rho(self.rho * self.zone_alpha_scale,   # alpha_k = rho / ||row_k||^2 (ADMM)
+                                      self.zonebook.dimin_factor(r))
                 self.zonebook.update(call["_steps"], zinj)
             else:
                 for k in self.zonebook.elements:        # converged: no step, so no centre shift
@@ -2033,6 +2074,176 @@ class Exchange:
         out = [self._msg("peak_price", list(subs), now, payload)] if subs else []
         if self.zonebook is not None:
             out += self._zone_prices(call, now, r, final)
+            if self.zone_lp is not None and self.zone_lp["centre"]:
+                out += self._zone_centres(call, now, r, final, zinj)
+        return out
+
+    # ---- D99 option (b) exploration (Dec 10; zone_lp, off unless set) ----
+    def _zlp_da(self, t, now) -> float:
+        """The day-ahead price at t as the exchange may know it at `now`: published (da_publish_hour_local on the day
+        before), else the same step one day earlier, back up to 7 days (persistence). Fails closed beyond that."""
+        da = self.zone_lp["da_usd_mwh"]
+        x = parse_t(t)
+        for _ in range(8):
+            ts = fmt_t(x)
+            if ts in da and self._da_deadline(self._local_date(ts)) <= now:
+                return da[ts]
+            x -= timedelta(days=1)
+        raise RuntimeError(f"zone_lp: no published day-ahead price for {t} or the 7 days before it at {now}")
+
+    # -- the optional offer report (zone_offer): docs/plans/d99b_offer_report_plan.md --
+    OFFER_TOL = 0.02          # round-trip efficiency: a report this far from the meter's value is refused or voided
+    OFFER_COST_X = 5.0        # cost bound: 5 x the stand-in wear
+    OBS_MIN_H = 1.0           # hours at power each way before the observed efficiency counts
+
+    def _observed_rt(self, x) -> float | None:
+        o, lim = self.zone_obs.get(x), self.limits.get(x)
+        if not o or lim is None:
+            return None
+        need = float(lim["power_kw"]) * self.OBS_MIN_H
+        if o["e_c"] < need or o["e_d"] < need or o["s_c"] <= 0 or o["s_d"] <= 0:
+            return None
+        return (o["s_c"] / o["e_c"]) * (o["e_d"] / o["s_d"])
+
+    def _on_zone_offer(self, msg):
+        """Optional battery offer report (zone_lp only): round-trip efficiency and marginal cost per MWh discharged.
+        Once per registration, from the asset's holder, for an asset in a zone; efficiency checked against the
+        metering service's attested value (refused if more than OFFER_TOL off), cost bounded."""
+        if self.zone_lp is None:
+            raise Reject("bad_message", "zone_offer is used only with zone_lp")
+        aid = self._registered(msg)
+        p = msg["payload"]
+        x = p["asset_id"]
+        if self.asset_owner.get(x) != aid:
+            raise Reject("unauthorized_sender", "the asset is not registered to the sender", asset_id=x)
+        if not any(x in e.rows for e in self.zonebook.elements.values()):
+            raise Reject("bad_message", "the asset is in no zone", asset_id=x)
+        if x in self.zone_offers:
+            raise Reject("bad_message", "an offer report is filed once per registration and never revised",
+                         asset_id=x)
+        rt, cost = float(p["rt_efficiency"]), float(p["cost_usd_mwh"])
+        cmax = self.OFFER_COST_X * self.zone_lp["wear_usd_mwh"]
+        if not 0.0 < rt <= 1.0:
+            raise Reject("bad_message", "rt_efficiency must be in (0, 1]", asset_id=x)
+        if not 0.0 <= cost <= cmax:
+            raise Reject("bad_message", "cost_usd_mwh out of bounds", asset_id=x, max_usd_mwh=cmax)
+        att = self.limits.get(x, {}).get("rt_efficiency")
+        if att is not None and abs(rt - att) > self.OFFER_TOL:
+            raise Reject("bad_message", "rt_efficiency is off the metered value", asset_id=x, reported=rt,
+                         metered=att, tolerance=self.OFFER_TOL)
+        self.zone_offers[x] = {"agent": aid, "rt": rt, "cost": cost, "t_utc": msg["t_utc"], "void": False}
+        return []
+
+    def _zlp_offers_in_force(self) -> dict:
+        """Per member asset: the round-trip efficiency and wear the LP uses for this call, and where each comes from.
+        Efficiency: attested if there is one; else a provisional report unless the observed efficiency is more than
+        OFFER_TOL off it (then the report is voided for good); else the stand-in. Cost: the report's, else the
+        stand-in wear."""
+        eta0, wear0 = self.zone_lp["eta"], self.zone_lp["wear_usd_mwh"]
+        out = {}
+        for x in sorted({a for e in self.zonebook.elements.values() for a in e.rows}):
+            off = self.zone_offers.get(x)
+            if off is not None and off["agent"] != self.asset_owner.get(x):
+                off = None
+            att = self.limits.get(x, {}).get("rt_efficiency")
+            rt, src = eta0 ** 2, "stand-in"
+            if att is not None:
+                rt, src = att, "attested"
+            elif off is not None and not off["void"]:
+                obs = self._observed_rt(x)
+                if obs is not None and abs(off["rt"] - obs) > self.OFFER_TOL:
+                    off["void"] = True
+                    off["void_observed_rt"] = obs
+                else:
+                    rt, src = off["rt"], "reported (provisional)"
+            out[x] = {"rt": rt, "rt_source": src, "wear": off["cost"] if off is not None else wear0,
+                      "wear_source": "reported" if off is not None else "stand-in",
+                      **({"voided_observed_rt": off["void_observed_rt"]} if off is not None and off["void"] else {})}
+        return out
+
+    def _zlp_member(self, call, x, nom) -> dict:
+        """1p's model inputs for one member asset, from data the exchange holds (fails closed when any is missing)."""
+        aid = self.asset_owner[x]
+        offers = (self.gate or {}).get("offers") or {}
+        oi = offers.get(x)
+        lim = self.limits.get(x)
+        if lim is None:
+            raise RuntimeError(f"zone_lp: no asset_limits for {x}")
+        p_kw = min(float(self.agents[aid]["mandate"]["max_kw"]), float(lim["power_kw"]))
+        cap = float(lim["usable_kwh"]) / 0.8
+        steps = call["_steps"]
+        idle = self.call_idle.get(call["call_id"], {}).get(x)
+        site = self.site_net.get(x, {})
+        base = []
+        for t in steps:
+            v = idle.get(t) if idle else None
+            if v is None:
+                v = site.get(t)
+            if v is None:
+                raise RuntimeError(f"zone_lp: no battery-idle site net for {x} at {t}")
+            base.append(float(v))
+        if x not in self.zone_soc:
+            raise RuntimeError(f"zone_lp: no telemetry SOC for {x}")
+        t_soc, s0 = self.zone_soc[x]
+        lo, hi = ZL.BAND[0] * cap, ZL.BAND[1] * cap
+        eta, dt = (oi["rt"] ** 0.5 if oi else self.zone_lp["eta"]), self.step_h
+        # telemetry gives the SOC after step t_soc; steps from then to the window start move it by the battery net
+        # in the latest nomination there (site net minus the battery-idle site net), or, where either is unknown,
+        # narrow the band by a full step at power on both sides (fail safe, disclosed)
+        tt, w0, shrink = parse_t(t_soc) + self.step, parse_t(steps[0]), 0.0
+        while tt < w0:
+            ts = fmt_t(tt)
+            nv, bv = self._latest(aid).get(ts), site.get(ts)
+            if nv is None or bv is None:
+                shrink += p_kw * dt / eta
+            else:
+                b = nv - bv
+                s0 += (eta * max(-b, 0.0) - max(b, 0.0) / eta) * dt
+            tt += self.step
+        s0 = min(hi - shrink, max(lo + shrink, s0)) if hi - lo > 2 * shrink else (lo + hi) / 2
+        out = {"asset": x, "rows": {k: e.rows[x] for k, e in self.zonebook.elements.items() if x in e.rows},
+               "p_kw": p_kw, "cap_kwh": cap, "s0_kwh": s0, "base_kw": base,
+               "nom_kw": [float(nom[t]) for t in steps]}
+        if oi:
+            out.update(eta=eta, wear=float(oi["wear"]))
+        return out
+
+    def _zone_lp_round(self, call, zinj, now) -> dict:
+        """Option (b): one relief LP over the call's steps on the members' latest nominations; its duals become
+        lambda_k (exchange units, $/kW-step) and its directions the zones' directions. No dual-ascent step, so no
+        per-element centre shift (dlam cleared); the b_centre variant sends each member its LP schedule instead."""
+        K = self.step_h / 1000.0
+        steps = call["_steps"]
+        members = [self._zlp_member(call, x, zinj[x]) for x in sorted(zinj)]
+        value = [self._zlp_da(t, now) + self.pi.get(t, 0.0) / K for t in steps]
+        elements = [{"key": k, "limit_mw": e.limit_mw, "base_mw": [e.base_mw.get(t, 0.0) for t in steps],
+                     "cap_usd_mwh": e.cap_usd_mwh} for k, e in self.zonebook.elements.items()]
+        res = ZL.solve(members, elements, value, self.step_h, self.zone_lp["wear_usd_mwh"], self.zone_lp["eta"],
+                       self.zone_lp["reg_usd_mwh"])
+        zb = self.zonebook
+        for k in zb.elements:
+            for i, t in enumerate(steps):
+                zb.lam[k][t] = res["lam"][k][i] * K
+                zb._dir[k][t] = res["dir"][k][i]
+            zb.dlam[k] = {}
+        self._zlp = {"call_id": call["call_id"], "site_kw": res["site_kw"]}
+        return {"secs": res["secs"], "obj_usd": res["obj"], "offers": (self.gate or {}).get("offers"),
+                "slack_mw_max": {k: max(v, default=0.0) for k, v in res["slack_mw"].items()},
+                "lam_max_usd_mwh": {k: max(v, default=0.0) for k, v in res["lam"].items()}}
+
+    def _zone_centres(self, call, now, r, final, zinj) -> list:
+        """b_centre: to each member's holder only, the kW of more export that moves its prox centre from its latest
+        nomination to the LP's schedule for it (zero before any LP solve of this call)."""
+        lp = self._zlp if self._zlp is not None and self._zlp["call_id"] == call["call_id"] else None
+        out = []
+        for x in sorted(zinj):
+            if lp is None or x not in lp["site_kw"]:
+                shift = [0.0] * len(call["_steps"])
+            else:
+                shift = [round(y - zinj[x][t], 6) for y, t in zip(lp["site_kw"][x], call["_steps"])]
+            out.append(self._msg("zone_centre", self.asset_owner[x], now,
+                                 {"asset_id": x, "call_id": call["call_id"], "window": call["window"],
+                                  "shift_kw": shift, "round": r, "final": final}))
         return out
 
     # ---- M2c zone product (D99) ----

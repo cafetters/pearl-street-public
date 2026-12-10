@@ -1,0 +1,17 @@
+# D99 option (b) exploration (report only): addendum 2 in docs/plans/d99_option_b_prereg.md; do not edit.
+# Synthetic grid only: data_dir, start, end, slice_tz and m0_dir are for bench.cloud_queue's checks; nothing reads them.
+run_name: d99b_s_thin
+data_dir: ../data
+start: '2023-01-12'
+end: '2023-01-13'
+slice_tz: America/Chicago
+m0_dir: runs/m0_jan12
+compare_to: none
+seed: 1
+jobs:
+- thin:b_rep_rb
+- thin:b_mis_cost25
+- thin:b_mis_cost50
+- thin:b_mis_cost200
+- thin:base
+- thin:combo_r40

@@ -568,6 +568,14 @@ def dc_relief_share(selfish_net, ex_net, selfish_load_eff, ex_load_eff, dc_rows,
             if dc_rows else 0.0}
 
 
+def zone_offer_for(cfg, agent_id: str, battery) -> dict:
+    """D99 option (b) exploration (config `zone_offer: {report: true, attest: true, misreport: {id: {...}}}`): the
+    battery's own round-trip efficiency (one-way squared) and the run's wear as its cost, unless misreported."""
+    out = {"rt_efficiency": float(battery.ETA) ** 2, "cost_usd_mwh": float(cfg["wear_usd_mwh"])}
+    out.update((cfg["zone_offer"].get("misreport") or {}).get(agent_id, {}))
+    return out
+
+
 def run_variant(cfg, s: Slice, part, out_dir: Path, headroom_mw=None, rounds=None, off=(), prev: Slice | None = None,
                 suffix: str = "", window_start_utc: str | None = None, grid_zones: list | None = None,
                 dc_spec: dict | None = None) -> dict:
@@ -632,7 +640,13 @@ def run_variant(cfg, s: Slice, part, out_dir: Path, headroom_mw=None, rounds=Non
         **({"guarantee": True, "guarantee_wear_usd_mwh": float(cfg["wear_usd_mwh"])}
            if headroom_mw is not None and cfg.get("d62_guarantee") else {}),
         **({"grid_zones": grid_zones, "zone_alpha_scale": float(cfg.get("zone_alpha_scale", 1.0))}
-           if grid_zones else {}))                                    # M2c zone product (D99; off without zones)
+           if grid_zones else {}),                                    # M2c zone product (D99; off without zones)
+        **({"zone_step": cfg["zone_step"]} if grid_zones and cfg.get("zone_step") is not None else {}),   # D99 explore
+        # D99 option (b) exploration (Dec 10, off unless set): the public day-ahead prices (the exchange uses each only
+        # once published) and the run's wear as the stand-in, as rule 1p's metering-service model does
+        **({"zone_lp": {**dict(cfg["zone_lp"]), "da_usd_mwh": dict(zip(iso, map(float, s.system["price_da"]))),
+                        "wear_usd_mwh": float(cfg["wear_usd_mwh"])}}
+           if grid_zones and cfg.get("zone_lp") is not None else {}))
     settle_1p = ex is not None and fl["price_mode"] and ex.settlement_reference == "selfish_1p"   # D56
     d62 = ex is not None and bool(cfg.get("d62_guarantee", False))     # D62 (Leaning), off; Exchange checks it needs 1p
     margin = float(cfg.get("peak_response_margin_usd_mwh", 0.0))
@@ -719,6 +733,8 @@ def run_variant(cfg, s: Slice, part, out_dir: Path, headroom_mw=None, rounds=Non
                           plan_to_nomination=fl["plan_to_nomination"], use_room=fl["publish_room"],
                           price_mode=fl["price_mode"], prox_eps_usd_mwh=cfg.get("prox_deadzone_usd_mwh", 0.05),
                           peak_response_margin_usd_mwh=margin,
+                          **({"zone_offer": zone_offer_for(cfg, str(s.ids[i]), b)}
+                             if ex is not None and cfg.get("zone_offer", {}).get("report") else {}),
                           **({"dc": {"generated": dc_spec["generated"][str(s.ids[i])],
                                      "sessions": dc_agent_sessions(dc_spec, str(s.ids[i]), ex is not None),
                                      "room": (dc_spec.get("room") or {}).get(str(s.ids[i])),
@@ -821,6 +837,8 @@ def run_variant(cfg, s: Slice, part, out_dir: Path, headroom_mw=None, rounds=Non
                     else:          # own id sequence: every other message keeps the id it had before D69
                         mid = f"{cfg['metering_id']}:owner{j + 1}"
                     lim = {"asset_id": ag.asset_id, "usable_kwh": float(usable[j]), "power_kw": float(fleet.P[j]),
+                           **({"rt_efficiency": float(fleet.ETA[j]) ** 2}       # D99 option (b) offer check
+                              if cfg.get("zone_offer") and cfg["zone_offer"].get("attest", True) else {}),
                            "pv_kwh_per_day": float(demo_pv[j]), "owner": ag.legal_entity, "agent_id": ag.id}
                     if cfg.get("proven_capacity"):
                         # proven capacity: the metering service attests the type, and for a newcomer (no meter

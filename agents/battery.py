@@ -61,8 +61,11 @@ class BatteryAgent:
                  independent_offers: bool = False, release_superseded_lock: bool = False,
                  cap_rebase: bool = False, plan_to_nomination: bool = False, use_room: bool = False,
                  price_mode: bool = False, prox_eps_usd_mwh: float = 0.05,
-                 peak_response_margin_usd_mwh: float = 0.0, dc: dict | None = None):
+                 peak_response_margin_usd_mwh: float = 0.0, dc: dict | None = None, zone_offer: dict | None = None):
         self.id, self.b = agent_id, battery
+        # D99 option (b) exploration: {"rt_efficiency", "cost_usd_mwh"} sent once at registration; None sends nothing
+        self.zone_offer = None if zone_offer is None else {"rt_efficiency": float(zone_offer["rt_efficiency"]),
+                                                            "cost_usd_mwh": float(zone_offer["cost_usd_mwh"])}
         self.avail = np.maximum(np.nan_to_num(pv) - curt, 0.0)
         self.base_export = np.nan_to_num(pv) - curt - load
         # M2b: a data center's deferrable workload, {"generated": (T,) kW, "sessions": [sim.dc_defer.Session]}; it
@@ -153,12 +156,15 @@ class BatteryAgent:
         if not self.participate:
             return []
         t = self.iso[k]
-        return [self._msg("register", t, {
-                    "agent_id": self.id, "legal_entity": self.legal_entity,
-                    "assets": [{"asset_id": self.asset_id, "zone": self.zone, "type": "bess"}],
-                    "mandate": self._mandate()}),
-                self._msg("subscribe", t, {"signals": ["post_need", "call_nominations"]
-                                           + (["peak_price"] if self.price_mode else []), "zones": [self.zone]})]
+        out = [self._msg("register", t, {
+                   "agent_id": self.id, "legal_entity": self.legal_entity,
+                   "assets": [{"asset_id": self.asset_id, "zone": self.zone, "type": "bess"}],
+                   "mandate": self._mandate()}),
+               self._msg("subscribe", t, {"signals": ["post_need", "call_nominations"]
+                                          + (["peak_price"] if self.price_mode else []), "zones": [self.zone]})]
+        if self.zone_offer is not None:     # D99 option (b) exploration: the optional offer report, once
+            out.append(self._msg("zone_offer", t, {"asset_id": self.asset_id, **self.zone_offer}))
+        return out
 
     def _mandate(self):
         m = {"max_kw": float(self.b.P), "price_floor": 0.0, "workload_limits": None}
@@ -267,6 +273,15 @@ class BatteryAgent:
                                         if e in self.zone_lam)
                     self.zone_shift = sum(self.zone_unit[e] * (-self.zone_dir[e] * r)
                                           for e, r in self.zone_rows.items() if e in self.zone_unit)
+                    self.dirty = True
+            elif typ == "zone_centre":
+                # D99 option (b) exploration (sent only under zone_lp with centre): kW of more export that moves the
+                # prox centre to the exchange's LP schedule; replaces the per-element shift for this round
+                if p["asset_id"] == self.asset_id and self.zone_rows:
+                    mask = self._mask(p["window"])
+                    zc = np.zeros(self.T)
+                    zc[mask] = np.asarray(p["shift_kw"], float)[:mask.sum()]
+                    self.zone_shift = zc
                     self.dirty = True
             elif typ == "zone_settle":
                 self.zone_net_usd += p["net_usd"]

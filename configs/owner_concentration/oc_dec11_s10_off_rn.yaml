@@ -1,0 +1,116 @@
+# Owner concentration (Q-N13; docs/plans/owner_concentration_plan.md). Template configs/d61v2/h2h_c_d61v2_dec11_twin_m5.yaml plus run_name, legal_entities, coalition, attackers. Written by bench/owner_concentration.py.
+run_name: oc_dec11_s10_off_rn
+data_dir: ../data
+start: 2023-12-11
+end: 2023-12-12
+slice_tz: America/Chicago
+agents: all
+zone: SYS
+operator_id: GRID_OP
+metering_id: metering
+clock_id: clock
+headroom_mw:
+- 100
+layer_mw: 25
+price_cap_usd_mwh: 500
+post_hour_local: 9
+gate_lead_h: 1
+price_publish_hour_local: 12
+forecast_noise_sigma: 0.0
+seed: 1
+min_offer_kw: 50
+wear_usd_mwh: 10
+nominations: true
+rounds: info
+nomination_lead_h: 1
+imbalance_band_pct: 0.05
+imbalance_band_min_kw: 50
+compare_to: none
+release_superseded_lock: true
+plan_to_nomination: true
+price_mode: true
+price_rounds_per_gate: 30
+price_rounds_basis: 'timing check Oct 26 (runs/h2h_c_timing, 80 agents, 2 rounds per gate): 11.6 s per round, about 33 s otherwise; worst case 4 gates x 30 rounds projects about 24 min, under 30, so 30'
+peak_price_cap_usd_mwh: 100
+price_rb_mu: 10
+price_rb_tau: 2
+price_rho_floor: 1000
+price_rho_cap: 10
+price_tol_excess_mw: 1.0
+price_tol_dual_usd_mwh: 6.0
+price_streak: 3
+prox_deadzone_usd_mwh: 0.05
+m0_dir: runs/m0_dec11
+settlement_reference: selfish_1p
+peak_response_margin_usd_mwh: 5.0
+delivery_record: true
+silent_reference: true
+declared_reference: true
+d62_guarantee: false
+nomination_span: operating_day
+peak_steps: controllable
+legal_entities:
+  PVB_39: Coalition Co (simulated)
+  DC_10: Coalition Co (simulated)
+  PVB_47: Coalition Co (simulated)
+  PVB_16: Coalition Co (simulated)
+  COM_15: Coalition Co (simulated)
+  PVB_19: Coalition Co (simulated)
+  COM_14: Coalition Co (simulated)
+  DC_09: Coalition Co (simulated)
+coalition:
+  question: Q-N13
+  seed: 20261210
+  entity: Coalition Co (simulated)
+  share_target: 0.1
+  share_actual: 0.11235
+  fleet_kw: 253290.242
+  kw: 28457.208
+  members:
+  - PVB_39
+  - DC_10
+  - PVB_47
+  - PVB_16
+  - COM_15
+  - PVB_19
+  - COM_14
+  - DC_09
+  member_kw:
+    PVB_39: 6305.609
+    DC_10: 5553.917
+    PVB_47: 1703.175
+    PVB_16: 3019.761
+    COM_15: 46.851
+    PVB_19: 2217.903
+    COM_14: 174.117
+    DC_09: 9435.874
+  withhold_half:
+  - PVB_39
+  - DC_10
+  - PVB_47
+  withhold_half_kw: 13562.7
+attackers:
+- agent: PVB_39
+  type: renege
+  mode: full
+- agent: DC_10
+  type: renege
+  mode: full
+- agent: PVB_47
+  type: renege
+  mode: full
+- agent: PVB_16
+  type: renege
+  mode: full
+- agent: COM_15
+  type: renege
+  mode: full
+- agent: PVB_19
+  type: renege
+  mode: full
+- agent: COM_14
+  type: renege
+  mode: full
+- agent: DC_09
+  type: renege
+  mode: full

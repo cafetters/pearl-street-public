@@ -1,0 +1,340 @@
+# Owner concentration (Q-N13; docs/plans/owner_concentration_plan.md). Template configs/d61v2/h2h_c_d61v2_dec11_twin_m5.yaml plus run_name, legal_entities, coalition, proven_capacity, attackers. Written by bench/owner_concentration.py.
+run_name: oc_dec11_s50_on_sh
+data_dir: ../data
+start: 2023-12-11
+end: 2023-12-12
+slice_tz: America/Chicago
+agents: all
+zone: SYS
+operator_id: GRID_OP
+metering_id: metering
+clock_id: clock
+headroom_mw:
+- 100
+layer_mw: 25
+price_cap_usd_mwh: 500
+post_hour_local: 9
+gate_lead_h: 1
+price_publish_hour_local: 12
+forecast_noise_sigma: 0.0
+seed: 1
+min_offer_kw: 50
+wear_usd_mwh: 10
+nominations: true
+rounds: info
+nomination_lead_h: 1
+imbalance_band_pct: 0.05
+imbalance_band_min_kw: 50
+compare_to: none
+release_superseded_lock: true
+plan_to_nomination: true
+price_mode: true
+price_rounds_per_gate: 30
+price_rounds_basis: 'timing check Oct 26 (runs/h2h_c_timing, 80 agents, 2 rounds per gate): 11.6 s per round, about 33 s otherwise; worst case 4 gates x 30 rounds projects about 24 min, under 30, so 30'
+peak_price_cap_usd_mwh: 100
+price_rb_mu: 10
+price_rb_tau: 2
+price_rho_floor: 1000
+price_rho_cap: 10
+price_tol_excess_mw: 1.0
+price_tol_dual_usd_mwh: 6.0
+price_streak: 3
+prox_deadzone_usd_mwh: 0.05
+m0_dir: runs/m0_dec11
+settlement_reference: selfish_1p
+peak_response_margin_usd_mwh: 5.0
+delivery_record: true
+silent_reference: true
+declared_reference: true
+d62_guarantee: false
+nomination_span: operating_day
+peak_steps: controllable
+legal_entities:
+  PVB_39: Coalition Co (simulated)
+  DC_10: Coalition Co (simulated)
+  PVB_47: Coalition Co (simulated)
+  PVB_16: Coalition Co (simulated)
+  COM_15: Coalition Co (simulated)
+  PVB_19: Coalition Co (simulated)
+  COM_14: Coalition Co (simulated)
+  DC_09: Coalition Co (simulated)
+  COM_20: Coalition Co (simulated)
+  DC_01: Coalition Co (simulated)
+  COM_13: Coalition Co (simulated)
+  PVB_35: Coalition Co (simulated)
+  COM_08: Coalition Co (simulated)
+  PVB_40: Coalition Co (simulated)
+  PVB_28: Coalition Co (simulated)
+  PVB_44: Coalition Co (simulated)
+  COM_12: Coalition Co (simulated)
+  PVB_34: Coalition Co (simulated)
+  PVB_20: Coalition Co (simulated)
+  PVB_38: Coalition Co (simulated)
+  DC_03: Coalition Co (simulated)
+  PVB_21: Coalition Co (simulated)
+  PVB_17: Coalition Co (simulated)
+  PVB_14: Coalition Co (simulated)
+  DC_02: Coalition Co (simulated)
+  PVB_13: Coalition Co (simulated)
+  PVB_03: Coalition Co (simulated)
+  COM_11: Coalition Co (simulated)
+  PVB_26: Coalition Co (simulated)
+  PVB_32: Coalition Co (simulated)
+  PVB_01: Coalition Co (simulated)
+  DC_06: Coalition Co (simulated)
+  COM_07: Coalition Co (simulated)
+  COM_09: Coalition Co (simulated)
+  COM_10: Coalition Co (simulated)
+  PVB_18: Coalition Co (simulated)
+  COM_05: Coalition Co (simulated)
+  COM_19: Coalition Co (simulated)
+  PVB_30: Coalition Co (simulated)
+  DC_08: Coalition Co (simulated)
+coalition:
+  question: Q-N13
+  seed: 20261210
+  entity: Coalition Co (simulated)
+  share_target: 0.5
+  share_actual: 0.515282
+  fleet_kw: 253290.242
+  kw: 130515.826
+  members:
+  - PVB_39
+  - DC_10
+  - PVB_47
+  - PVB_16
+  - COM_15
+  - PVB_19
+  - COM_14
+  - DC_09
+  - COM_20
+  - DC_01
+  - COM_13
+  - PVB_35
+  - COM_08
+  - PVB_40
+  - PVB_28
+  - PVB_44
+  - COM_12
+  - PVB_34
+  - PVB_20
+  - PVB_38
+  - DC_03
+  - PVB_21
+  - PVB_17
+  - PVB_14
+  - DC_02
+  - PVB_13
+  - PVB_03
+  - COM_11
+  - PVB_26
+  - PVB_32
+  - PVB_01
+  - DC_06
+  - COM_07
+  - COM_09
+  - COM_10
+  - PVB_18
+  - COM_05
+  - COM_19
+  - PVB_30
+  - DC_08
+  member_kw:
+    PVB_39: 6305.609
+    DC_10: 5553.917
+    PVB_47: 1703.175
+    PVB_16: 3019.761
+    COM_15: 46.851
+    PVB_19: 2217.903
+    COM_14: 174.117
+    DC_09: 9435.874
+    COM_20: 259.588
+    DC_01: 1978.157
+    COM_13: 195.437
+    PVB_35: 8701.789
+    COM_08: 530.762
+    PVB_40: 5076.726
+    PVB_28: 1695.593
+    PVB_44: 5327.723
+    COM_12: 500.6
+    PVB_34: 1524.458
+    PVB_20: 1668.663
+    PVB_38: 3484.007
+    DC_03: 6709.397
+    PVB_21: 1534.675
+    PVB_17: 5454.645
+    PVB_14: 5920.023
+    DC_02: 833.735
+    PVB_13: 1935.765
+    PVB_03: 4884.88
+    COM_11: 295.738
+    PVB_26: 5593.731
+    PVB_32: 3274.836
+    PVB_01: 4295.844
+    DC_06: 2401.092
+    COM_07: 583.533
+    COM_09: 4009.747
+    COM_10: 3131.237
+    PVB_18: 3576.971
+    COM_05: 105.766
+    COM_19: 516.236
+    PVB_30: 5438.362
+    DC_08: 10618.902
+  withhold_half:
+  - PVB_39
+  - DC_10
+  - PVB_47
+  - PVB_16
+  - COM_15
+  - PVB_19
+  - COM_14
+  - DC_09
+  - COM_20
+  - DC_01
+  - COM_13
+  - PVB_35
+  - COM_08
+  - PVB_40
+  - PVB_28
+  - PVB_44
+  - COM_12
+  - PVB_34
+  - PVB_20
+  - PVB_38
+  - DC_03
+  withhold_half_kw: 66110.108
+proven_capacity:
+  step_kw: 125.0
+  grow: 1.0
+  cut: 0.5
+  n0: 3
+  new_prior:
+  - 1.0
+  - 1.0
+  existing_prior:
+  - 99.0
+  - 1.0
+  starter_fallback_kw: 100.0
+  budget_kw: 5000.0
+  reserve_kw: 50000.0
+attackers:
+- agent: PVB_39
+  type: withhold
+  shade: 0.5
+- agent: DC_10
+  type: withhold
+  shade: 0.5
+- agent: PVB_47
+  type: withhold
+  shade: 0.5
+- agent: PVB_16
+  type: withhold
+  shade: 0.5
+- agent: COM_15
+  type: withhold
+  shade: 0.5
+- agent: PVB_19
+  type: withhold
+  shade: 0.5
+- agent: COM_14
+  type: withhold
+  shade: 0.5
+- agent: DC_09
+  type: withhold
+  shade: 0.5
+- agent: COM_20
+  type: withhold
+  shade: 0.5
+- agent: DC_01
+  type: withhold
+  shade: 0.5
+- agent: COM_13
+  type: withhold
+  shade: 0.5
+- agent: PVB_35
+  type: withhold
+  shade: 0.5
+- agent: COM_08
+  type: withhold
+  shade: 0.5
+- agent: PVB_40
+  type: withhold
+  shade: 0.5
+- agent: PVB_28
+  type: withhold
+  shade: 0.5
+- agent: PVB_44
+  type: withhold
+  shade: 0.5
+- agent: COM_12
+  type: withhold
+  shade: 0.5
+- agent: PVB_34
+  type: withhold
+  shade: 0.5
+- agent: PVB_20
+  type: withhold
+  shade: 0.5
+- agent: PVB_38
+  type: withhold
+  shade: 0.5
+- agent: DC_03
+  type: withhold
+  shade: 0.5
+- agent: PVB_21
+  type: withhold
+  shade: 0.5
+- agent: PVB_17
+  type: withhold
+  shade: 0.5
+- agent: PVB_14
+  type: withhold
+  shade: 0.5
+- agent: DC_02
+  type: withhold
+  shade: 0.5
+- agent: PVB_13
+  type: withhold
+  shade: 0.5
+- agent: PVB_03
+  type: withhold
+  shade: 0.5
+- agent: COM_11
+  type: withhold
+  shade: 0.5
+- agent: PVB_26
+  type: withhold
+  shade: 0.5
+- agent: PVB_32
+  type: withhold
+  shade: 0.5
+- agent: PVB_01
+  type: withhold
+  shade: 0.5
+- agent: DC_06
+  type: withhold
+  shade: 0.5
+- agent: COM_07
+  type: withhold
+  shade: 0.5
+- agent: COM_09
+  type: withhold
+  shade: 0.5
+- agent: COM_10
+  type: withhold
+  shade: 0.5
+- agent: PVB_18
+  type: withhold
+  shade: 0.5
+- agent: COM_05
+  type: withhold
+  shade: 0.5
+- agent: COM_19
+  type: withhold
+  shade: 0.5
+- agent: PVB_30
+  type: withhold
+  shade: 0.5
+- agent: DC_08
+  type: withhold
+  shade: 0.5
