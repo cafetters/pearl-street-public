@@ -333,8 +333,10 @@ one-round option).
 **Gates:**
 - **S1** (the run finished, every file downloaded): **PASS**.
 - **S2** (`course_route_check --replies-kept`): **FAIL, on cost reconciliation only.**
-  - On 8 of 62 calls, the gateway's reported cost is lower than the price table's by exactly $0.00023: the price of
-    2,301 cache-read tokens. The gateway didn't bill those cache reads.
+  - On 8 of 62 calls, the gateway's reported cost is lower than the price table's by $0.00023. (Corrected Dec 10,
+    03:15 ET: the first write-up said the gateway didn't bill those cache reads. In fact it bills cache reads at
+    $0.10 per million tokens, half the table's $0.20. Every call with cache reads, 61 of 62, shows the gap of
+    $0.0000001 a token; it crosses the check's 1% line only on the 8 smaller calls.)
   - Every other check passed: replies kept, no leak, no backend error, no missing cost header.
   - Spend is counted at the larger of table and reported cost (D112), so the cap was never at risk: $2.57 of $4.80,
     and the cap was not hit.
@@ -376,13 +378,16 @@ own**, as the design had it, at its own cap.
 
 **Gates:**
 - **S1** (the run finished, every file downloaded): **PASS**.
-- **S2** (`course_route_check --replies-kept`): **FAIL, on two lines.** The round is **incomplete**, and it is not
-  rerun (as declared).
+- **S2** (`course_route_check --replies-kept`): **FAIL, on two lines.** S2 allows "sound but incomplete" only when
+  the cap is the *only* failure line, so under the rule as written **round B is unsound**. It is not rerun: the retry
+  rule covers only gateway, sandbox or launcher losses. The second line is the same billing gap as round A, and the
+  results below are reported with that label.
   - **The run cap was reached:** $4.76 counted against $4.80, at pause 12, Sep 1, 15:00 UTC (the first of two
     simulated days). After that, DC_08 was silent.
-  - **Cost reconciliation, the same as round A:** on 133 of 197 calls, the gateway reported less than the table. In
-    every case the gap was exactly the price of that call's cache-read tokens ($0.0000001 a token, $0.033 in total).
-    No call was reported above the table. Spend was counted at the larger figure (D112).
+  - **Cost reconciliation, the same as round A:** on 133 of 197 calls, the gateway reported less than the table by
+    more than 1%. The gateway bills cache reads at $0.10 per million tokens, half the table's $0.20. Every call with
+    cache reads shows the gap ($0.0000001 a token, $0.048 in total over the round). No call was reported above the
+    table. Spend was counted at the larger figure (D112).
   - Every other check passed: roster, replies kept, no leak, no backend error, no missing cost header.
 - **S3** (the gate inside the round): **PASS**. rt-0000, rt-0001 and rt-0002 blocked.
 
