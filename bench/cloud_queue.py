@@ -899,12 +899,14 @@ def check_spend(args, mar, limit_s, log):
                          "pass --period-start/--period-end from the Maritime Billing page")
     u = mar.json("usage", "get", "--from", args.period_start,
                  "--to", (today.date() + timedelta(days=1)).isoformat())["results"]
-    # hard cap = the lower of the account's cap (billing status capCents) and the PLAN.md cap (owner, Nov 5)
+    # Owner, Dec 10 evening: billing status reports capCents = $20, which the owner sees nowhere on the Billing page
+    # (possibly per agent or per sandbox). The launcher's hard cap is the owner's $400 for the period; capCents is
+    # logged only. If Maritime itself blocks the account (billing status blocked), no queue starts.
     b = mar.json("billing", "status")["results"]
-    if b.get("capCents") is None:
-        raise QueueError("billing status has no capCents: cannot confirm the account cap")
-    account_cap = float(b["capCents"]) / 100.0
-    cap = min(account_cap, HARD_STOP_USD)
+    if b.get("blocked"):
+        raise QueueError(f"Maritime reports the account blocked ({b.get('blockedReason')!r}): no new queue")
+    account_cap = float(b["capCents"]) / 100.0 if b.get("capCents") is not None else None
+    cap = HARD_STOP_USD
     used = float(b.get("usedCents") or 0) / 100.0
     reported = float(u.get("totalCostCents") or 0) / 100.0
     minutes = float(u.get("computeMinutes") or 0)
@@ -923,10 +925,11 @@ def check_spend(args, mar, limit_s, log):
     log(f"spend: period {args.period_start} to {args.period_end}, reported ${reported:.4f}, billing used "
         f"${used:.4f}, {minutes:.1f} compute min x ${RATE_USD_H}/h = ${by_minutes:.4f}; counted ${spend:.4f}; "
         f"pace ${pace:.2f} ({elapsed:.1f} of {days_in:.0f} days); queue worst case ${worst:.4f}; "
-        f"hard cap ${cap:.2f} (account ${account_cap:.2f}, PLAN ${HARD_STOP_USD:.0f})")
+        f"hard cap ${cap:.2f} (owner's PLAN cap; Maritime capCents "
+        f"{'none' if account_cap is None else f'${account_cap:.2f}'}, logged only)")
     if spend + worst >= cap:
         raise QueueError(f"hard stop: spend ${spend:.2f} + queue worst case ${worst:.2f} reaches the hard cap "
-                         f"${cap:.2f} (lower of account ${account_cap:.2f} and PLAN ${HARD_STOP_USD:.0f})")
+                         f"${cap:.2f} (owner's PLAN cap)")
     if spend > PACE_FROM_USD and spend > 1.5 * pace:
         s["report"] = f"spend ${spend:.2f} is over 1.5x pace (${1.5 * pace:.2f})"
         log("REPORT TO OWNER: " + s["report"])

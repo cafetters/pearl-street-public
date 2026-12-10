@@ -980,3 +980,28 @@ def test_a_full_account_is_waited_out_not_failed_after_30_min():
     src = inspect.getsource(cq.Queue.wait_awake_slot) if hasattr(cq, "Queue") else ""
     if src:
         assert "ACCOUNT_FULL_WAIT_S" in src and "AWAKE_GIVE_UP_S" not in src.split("hold_machine_lock")[-1]
+
+
+def test_hard_cap_is_the_owners_400_and_a_blocked_account_stops():
+    """Owner, Dec 10: Maritime's capCents ($20) is logged only; the hard cap is $400; blocked stops a queue."""
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    import pytest
+    today = datetime.now(timezone.utc).date()
+
+    class Mar:
+        def __init__(self, blocked=False, used=2500):
+            self.blocked, self.used = blocked, used
+
+        def json(self, *a):
+            if a[:2] == ("billing", "status"):
+                return {"results": {"capCents": 2000, "usedCents": self.used, "blocked": self.blocked}}
+            return {"results": {"totalCostCents": 0, "computeMinutes": 0}}
+
+    args = SimpleNamespace(period_start=(today - timedelta(days=5)).isoformat(),
+                           period_end=(today + timedelta(days=25)).isoformat(), budget=1,
+                           owner_approved_over_pace=False, owner_approved_over_daily=False)
+    s = cq.check_spend(args, Mar(), 3600, lambda m: None)            # $25 used, over capCents $20: still runs
+    assert s["hard_cap_usd"] == 400.0 and s["account_cap_usd"] == 20.0
+    with pytest.raises(cq.QueueError, match="blocked"):
+        cq.check_spend(args, Mar(blocked=True), 3600, lambda m: None)
