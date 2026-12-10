@@ -942,3 +942,32 @@ def test_an_exec_that_failed_its_identity_precheck_is_retried_in_place():
         rc = env.main(*runs_args(env, ["x1"]), *BASE, "--concurrency", "1", "--budget", "1", "--queue-id", "q-ex")
         assert rc == 0, env.report("q-ex")
         assert cloud.exec_preflight_fail == 0
+
+
+def test_daily_soft_cap_refuses_without_owner_approval():
+    """Owner, Dec 10: $50/day soft cap; over it needs --owner-approved-over-daily; the $400 hard stop stays."""
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    import pytest
+    today = datetime.now(timezone.utc).date()
+
+    class Mar:
+        def __init__(self, today_cents):
+            self.today_cents = today_cents
+
+        def json(self, *a):
+            if a[:2] == ("billing", "status"):
+                return {"results": {"capCents": 40000, "usedCents": 0}}
+            if a[:2] == ("usage", "get") and a[3] == today.isoformat():
+                return {"results": {"totalCostCents": self.today_cents, "computeMinutes": 0}}
+            return {"results": {"totalCostCents": 0, "computeMinutes": 0}}
+
+    args = SimpleNamespace(period_start=(today - timedelta(days=3)).isoformat(),
+                           period_end=(today + timedelta(days=20)).isoformat(), budget=1,
+                           owner_approved_over_pace=False, owner_approved_over_daily=False)
+    s = cq.check_spend(args, Mar(1000), 3600, lambda m: None)              # $10 today + small queue: fine
+    assert s["today_usd"] == 10.0 and s["daily_soft_cap_usd"] == 50.0
+    with pytest.raises(cq.QueueError, match="daily soft cap"):
+        cq.check_spend(args, Mar(4999), 3600, lambda m: None)
+    args.owner_approved_over_daily = True
+    cq.check_spend(args, Mar(4999), 3600, lambda m: None)

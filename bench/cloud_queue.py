@@ -103,6 +103,9 @@ IDLE = "10m"
 CAP_CODE, CAP_LLM = 60, 5      # Nov 20 (owner): Maritime's account limit of 60 awake; LLM queues stay at 5
 MIN_LIMIT_S, PILOT_LIMIT_S, CHUNK_S = 3600, 86400, 20 * 3600
 HARD_STOP_USD, PACE_FROM_USD = 400.0, 50.0
+# Owner, Dec 10: a soft cap of $50 per UTC day; a queue that would take today's spend over it needs the owner's
+# approval first (--owner-approved-over-daily). The $400 hard stop per billing period stays.
+DAILY_SOFT_USD = 50.0
 PERIOD = ("2026-11-04", "2026-12-05")   # first billing period (PLAN.md); pass --period-* once it renews
 EXEC_WAIT_S = 60                         # an attached exec waits at most this long
 STOP_SWEEP_S = 60                        # after a stop, workers get this long to kill their own sandboxes before the
@@ -926,6 +929,15 @@ def check_spend(args, mar, limit_s, log):
     if spend > PACE_FROM_USD and spend > 2 * pace and not args.owner_approved_over_pace:
         raise QueueError(f"spend ${spend:.2f} is over 2x pace (${2 * pace:.2f}): needs the owner's approval "
                          "(--owner-approved-over-pace)")
+    d = mar.json("usage", "get", "--from", today.date().isoformat(),
+                 "--to", (today.date() + timedelta(days=1)).isoformat())["results"]
+    today_usd = max(float(d.get("totalCostCents") or 0) / 100.0,
+                    float(d.get("computeMinutes") or 0) / 60.0 * RATE_USD_H)
+    s.update({"today_usd": round(today_usd, 4), "daily_soft_cap_usd": DAILY_SOFT_USD})
+    log(f"spend today (UTC {today.date().isoformat()}): ${today_usd:.4f}; daily soft cap ${DAILY_SOFT_USD:.0f}")
+    if today_usd + worst > DAILY_SOFT_USD and not getattr(args, "owner_approved_over_daily", False):
+        raise QueueError(f"today's spend ${today_usd:.2f} + queue worst case ${worst:.2f} is over the ${DAILY_SOFT_USD:.0f} "
+                         "daily soft cap: ask the owner first (--owner-approved-over-daily)")
     return s
 
 
@@ -1558,6 +1570,8 @@ def main(argv=None):
                     help="poll through maritime.cmd as before Nov 6 (default: direct Maritime API calls)")
     ap.add_argument("--period-start", default=PERIOD[0], help="billing period start (Maritime Billing page)")
     ap.add_argument("--period-end", default=PERIOD[1], help="billing period end, the next renewal date")
+    ap.add_argument("--owner-approved-over-daily", action="store_true",
+                    help="the owner approved going over the $50/day soft cap for this queue (Dec 10 rule)")
     ap.add_argument("--owner-approved-over-pace", action="store_true",
                     help="the owner approved starting this queue above 2x pace")
     ap.add_argument("--snapshot", default=SNAPSHOT,
