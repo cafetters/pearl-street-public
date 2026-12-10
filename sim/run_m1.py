@@ -722,6 +722,9 @@ def run_variant(cfg, s: Slice, part, out_dir: Path, headroom_mw=None, rounds=Non
                                      # the selfish deferral
                                      **({"joint": True} if (cfg.get("dc_joint") and ex is not None) else {})}}
                              if (dc_spec and str(s.ids[i]) in dc_spec["generated"]) else {}))
+        ent = (cfg.get("legal_entities") or {}).get(str(s.ids[i]))
+        if ent is not None:      # several agents under one legal entity (next proven-capacity run; register + metering)
+            ag.legal_entity = str(ent)
         if getattr(ag, "dc", None) is not None:     # M2b: the raw agent, before any wrapper, holds its schedule
             dc_agents[j] = ag
         raw_agents.append(ag)
@@ -751,7 +754,8 @@ def run_variant(cfg, s: Slice, part, out_dir: Path, headroom_mw=None, rounds=Non
                           nom_lead_steps=round(cfg.get("nomination_lead_h", 1) / dt),
                           idle_net=idle_net_active(), info_hour=cfg["price_publish_hour_local"],
                           prep_clearing=fl["prep_clearing"], priorities=fl["sequential_clearing"],
-                          price_mode=fl["price_mode"], nomination_span=span)
+                          price_mode=fl["price_mode"], nomination_span=span,
+                          **({"call_dates": cfg["call_dates"]} if cfg.get("call_dates") is not None else {}))
         bus.attach(op.id, op)
 
     n = len(part)

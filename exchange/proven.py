@@ -27,6 +27,22 @@ exchange counts on from an asset; unproven capacity is the rest. All kW and kWh.
 - Portfolio cap per call: expected shortfall from unproven capacity, sum (counted - firm) x (1 - rate), at most
   budget_kw; when it binds, every asset's unproven part is scaled by one factor (pro rata).
 - Contingency cap: counted relief at most reserve_kw per asset, and per legal entity (pro rata inside it).
+
+The next run's options (owner, Nov 23 design; Dec 9 approval), each off unless set, so recorded configs load and run
+unchanged:
+- calls_to_full N: a clean call grows proven capacity by the call's metered peak / N instead of grow x step (growth
+  tied to metered delivery), still never past that metered peak, so a newcomer whose battery shows its full power
+  reaches it within N clean calls.
+- zone_limit_pct and zone_limit_kw (both or neither): one zone-wide hard limit on untested counted relief (counted
+  minus firm, summed over every asset whoever owns it) of min(pct x the zone's trusted counted relief (firm), kW).
+  It bounds the realized shortfall if every untested part delivers nothing, not the expected one; when it binds,
+  every asset's untested part is scaled by one factor (pro rata). It replaces the portfolio budget B in that run:
+  budget_kw may be left out (None, B off).
+- skipped_charging "proven_only" (the owner's option 3 for 6c, Nov 23; "today" by default): relief against the
+  reference is export above idle plus skipped charging (idle - reference, where the reference charges). Today the
+  ceiling counts all of the skipped charging plus proven + step of export; with "proven_only" the skipped charging
+  counts only up to proven capacity, never for the untested part: ceiling = proven + step + min(idle - ref, proven).
+  An asset whose reference charges at most at its proven power (every asset with meter history) is unchanged.
 """
 from __future__ import annotations
 
@@ -44,17 +60,33 @@ class Config:
     new_prior: tuple[float, float]
     existing_prior: tuple[float, float]
     starter_fallback_kw: float
-    budget_kw: float
+    budget_kw: float | None
     reserve_kw: float
+    calls_to_full: int | None = None
+    zone_limit_pct: float | None = None
+    zone_limit_kw: float | None = None
+    skipped_charging: str = "today"
 
     @classmethod
     def from_dict(cls, d: dict) -> "Config":
-        return cls(step_kw=float(d["step_kw"]), grow=float(d["grow"]), cut=float(d["cut"]),
-                   clean_tol=float(d.get("clean_tol", 0.10)), n0=int(d.get("n0", 3)),
-                   new_prior=tuple(float(x) for x in d["new_prior"]),
-                   existing_prior=tuple(float(x) for x in d.get("existing_prior", (19.0, 1.0))),
-                   starter_fallback_kw=float(d["starter_fallback_kw"]), budget_kw=float(d["budget_kw"]),
-                   reserve_kw=float(d["reserve_kw"]))
+        opt = lambda k, f: None if d.get(k) is None else f(d[k])      # noqa: E731
+        c = cls(step_kw=float(d["step_kw"]), grow=float(d["grow"]), cut=float(d["cut"]),
+                clean_tol=float(d.get("clean_tol", 0.10)), n0=int(d.get("n0", 3)),
+                new_prior=tuple(float(x) for x in d["new_prior"]),
+                existing_prior=tuple(float(x) for x in d.get("existing_prior", (19.0, 1.0))),
+                starter_fallback_kw=float(d["starter_fallback_kw"]), budget_kw=opt("budget_kw", float),
+                reserve_kw=float(d["reserve_kw"]), calls_to_full=opt("calls_to_full", int),
+                zone_limit_pct=opt("zone_limit_pct", float), zone_limit_kw=opt("zone_limit_kw", float),
+                skipped_charging=str(d.get("skipped_charging", "today")))
+        if c.skipped_charging not in ("today", "proven_only"):
+            raise ValueError("skipped_charging must be 'today' or 'proven_only'")
+        if (c.zone_limit_pct is None) != (c.zone_limit_kw is None):
+            raise ValueError("zone_limit_pct and zone_limit_kw go together (min of the share and the hard limit)")
+        if c.calls_to_full is not None and c.calls_to_full < 1:
+            raise ValueError("calls_to_full must be at least 1")
+        if c.zone_limit_pct is not None and (c.zone_limit_pct < 0 or c.zone_limit_kw < 0):
+            raise ValueError("the zone limit's share and kW must not be negative")
+        return c
 
 
 @dataclass(frozen=True)
@@ -98,7 +130,11 @@ def rate(s: State) -> float:
 
 def ceilings(ref_kw: float, idle_kw: float, s: State, cfg: Config) -> tuple[float, float]:
     """Relief ceilings (counted, firm) from the battery-contribution caps proven + step and proven:
-    relief = nominated - ref <= idle + cap - ref."""
+    relief = nominated - ref <= idle + cap - ref. With skipped_charging "proven_only", the skipped-charging part
+    (idle - ref, where positive) counts only up to proven capacity."""
+    if cfg.skipped_charging == "proven_only":
+        skip = min(idle_kw - ref_kw, s.proven_kw)
+        return (max(0.0, s.proven_kw + cfg.step_kw + skip), max(0.0, s.proven_kw + skip))
     return (max(0.0, idle_kw + s.proven_kw + cfg.step_kw - ref_kw), max(0.0, idle_kw + s.proven_kw - ref_kw))
 
 
@@ -130,17 +166,33 @@ def update(s: State, nominated_kwh: float, metered_kwh: float, metered_peak_kw: 
     n = s.clean_calls + (1 if clean else 0)
     seen = max(s.seen_kw, float(metered_peak_kw))
     if clean:
-        proven = max(s.proven_kw, min(s.proven_kw + cfg.grow * cfg.step_kw, float(metered_peak_kw)))
+        inc = cfg.grow * cfg.step_kw if cfg.calls_to_full is None else float(metered_peak_kw) / cfg.calls_to_full
+        proven = max(s.proven_kw, min(s.proven_kw + inc, float(metered_peak_kw)))
     else:                       # never below what was seen; only an untested starter amount above it is dropped
         proven = min(s.proven_kw, seen)
     return replace(s, proven_kw=proven, alpha=s.alpha + share, beta=s.beta + (1.0 - share), clean_calls=n,
                    new=s.new and n < cfg.n0, trusted=s.trusted and clean, seen_kw=seen)
 
 
-def portfolio_scale(unproven_kw: dict, rates: dict, budget_kw: float) -> float:
-    """One factor for every asset's unproven counted relief, so that sum unproven x (1 - rate) <= budget."""
+def portfolio_scale(unproven_kw: dict, rates: dict, budget_kw: float | None) -> float:
+    """One factor for every asset's unproven counted relief, so that sum unproven x (1 - rate) <= budget (None: off)."""
+    if budget_kw is None:
+        return 1.0
     short = sum(max(0.0, u) * (1.0 - rates[a]) for a, u in unproven_kw.items())
     return 1.0 if short <= budget_kw or short <= 0.0 else float(budget_kw) / short
+
+
+def zone_limit(trusted_kw: float, pct: float, hard_kw: float) -> float:
+    """The zone-wide limit on untested counted relief: min(pct x trusted counted relief, the hard kW limit)."""
+    return max(0.0, min(float(pct) * max(0.0, float(trusted_kw)), float(hard_kw)))
+
+
+def zone_limit_scale(unproven_kw: dict, trusted_kw: float, pct: float, hard_kw: float) -> float:
+    """One factor for every asset's untested counted relief, so that its sum stays within zone_limit (exactly 1.0 when
+    it does not bind, so nothing is rescaled)."""
+    tot = sum(max(0.0, u) for u in unproven_kw.values())
+    lim = zone_limit(trusted_kw, pct, hard_kw)
+    return 1.0 if tot <= lim or tot <= 0.0 else lim / tot
 
 
 def contingency_scale(counted_kw: dict, entity_of: dict, reserve_kw: float) -> dict:

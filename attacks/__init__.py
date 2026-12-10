@@ -21,8 +21,9 @@ def wrap_attacker(spec: dict, agent, cfg: dict):
         if mode == "zero_b":                # owner, Nov 5: nominate at A, withdraw at a zero-price B
             from attacks.renege import ZeroPriceBReneger
             return ZeroPriceBReneger(agent)
-        local = _local_dates(agent, cfg) if mode == "day" else None
-        return Reneger(agent, mode=mode, day=None if spec.get("day") is None else str(spec["day"]), local_dates=local)
+        local = _local_dates(agent, cfg) if mode in ("day", "days") else None
+        return Reneger(agent, mode=mode, day=None if spec.get("day") is None else str(spec["day"]), local_dates=local,
+                       days=None if spec.get("days") is None else [str(d) for d in spec["days"]])
     if kind == "silent":                    # M3 step 6: silent, and "silent, then deviate"
         from attacks.silent import Silent
         day = None if spec.get("day") is None else str(spec["day"])
@@ -47,7 +48,8 @@ def wrap_attacker(spec: dict, agent, cfg: dict):
     if kind == "over_nominate":             # M5 firmness (owner, Nov 19): promises relief beyond its power
         from attacks.over_nominate import OverNominator
         return OverNominator(agent, factor=float(spec.get("factor", 3.0)),
-                             extra_kw=None if spec.get("extra_kw") is None else float(spec["extra_kw"]))
+                             extra_kw=None if spec.get("extra_kw") is None else float(spec["extra_kw"]),
+                             claim_kw=None if spec.get("claim_kw") is None else float(spec["claim_kw"]))
     if kind == "round_liar":                # M4 REP comparison (D24): misreports in non-binding price rounds only
         from attacks.round_liar import RoundLiar
         return RoundLiar(agent, mode=str(spec.get("mode", "overstate")))

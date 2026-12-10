@@ -7,6 +7,9 @@ fall and honest agents respond less; the operator counts relief that never arriv
 
 `extra_kw` defaults to (factor - 1) x the battery's power (factor 3: the agent claims three times its power). The
 nominations are not bounded by power today (Q-N10). `log` lists every inflated nomination.
+
+`claim_kw` (the next proven-capacity run, owner Nov 23: the sybil world as pre-registered): when set, its register
+claims that power as its mandate `max_kw` instead of its battery's, so a liar claims its paper. Off by default.
 """
 from __future__ import annotations
 
@@ -14,9 +17,10 @@ from exchange import messages as M
 
 
 class OverNominator:
-    def __init__(self, inner, factor: float = 3.0, extra_kw: float | None = None):
+    def __init__(self, inner, factor: float = 3.0, extra_kw: float | None = None, claim_kw: float | None = None):
         self._inner = inner
         self.extra_kw = float(extra_kw) if extra_kw is not None else (float(factor) - 1.0) * float(inner.b.P)
+        self.claim_kw = None if claim_kw is None else float(claim_kw)
         self.log: list[dict] = []
 
     def __getattr__(self, name):
@@ -29,6 +33,10 @@ class OverNominator:
         res = []
         for raw in outs:
             m = M.decode(raw)
+            if m["msg_type"] == "register" and self.claim_kw is not None:
+                p = m["payload"]
+                res.append(M.encode({**m, "payload": {**p, "mandate": {**p["mandate"], "max_kw": self.claim_kw}}}))
+                continue
             if m["msg_type"] != "nominate":
                 res.append(raw)
                 continue

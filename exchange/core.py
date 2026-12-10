@@ -235,6 +235,8 @@ class Exchange:
         self.proven_events: list[dict] = []     # one per agent and binding call, after its window (the update)
         self.proven_steps: dict = {}            # t_utc -> fleet counted / firm / delivered / uncovered kW
         self.proven_misses: list[dict] = []     # steps where an agent delivered under its nominated relief
+        self.proven_initial: dict = {}          # agent -> its starting state at registration
+        self._last_zl: dict = {}
         if proven_capacity:
             from exchange import proven as _P
             if not (silent_reference and settlement_reference == "selfish_1p"):
@@ -675,6 +677,11 @@ class Exchange:
         tm = _P.type_median_kw(hist, atype) if atype is not None else None
         self.proven_state[aid] = _P.initial(has_hist, demo, float(a["mandate"]["max_kw"]), nameplate, tm,
                                             self.proven_cfg)
+        s0 = self.proven_state[aid]      # the starting state as registered (the next run's pre-launch check reads it)
+        self.proven_initial[aid] = {"proven_kw": s0.proven_kw, "rate": _P.rate(s0), "new": s0.new,
+                                    "claim_kw": float(a["mandate"]["max_kw"]), "nameplate_kw": nameplate,
+                                    "type_median_kw": tm, "has_history": has_hist,
+                                    "legal_entity": a["legal_entity"]}
 
     def _idle_net(self, aid, call_id, t) -> float | None:
         """The agent's battery-idle site net at t for the call (idle_reference, summed over its assets), or None."""
@@ -712,19 +719,37 @@ class Exchange:
         unproven = {aid: max(0.0, x["c"] - x["f"]) for aid, x in rows.items() if x["c"] is not None and x["c"] > 0}
         rates = {aid: _P.rate(self.proven_state[aid]) for aid in unproven}
         k = _P.portfolio_scale(unproven, rates, cfg.budget_kw)
+        if k < 1.0:      # rescale only when the budget binds: f + 1.0 x (c - f) is not c in floating point
+            for aid in unproven:
+                rows[aid]["c"] = rows[aid]["f"] + k * unproven[aid]
+        # the zone-wide hard limit on untested counted relief (next run's option; off unless configured)
+        zl = {"zone_limit_kw": None, "zone_limit_cut_kw": 0.0}
+        if cfg.zone_limit_pct is not None:
+            unt = {aid: max(0.0, rows[aid]["c"] - rows[aid]["f"]) for aid in unproven}
+            trusted = 0.0
+            for x in rows.values():
+                if x["c"] is not None and x["c"] > 0:
+                    trusted += max(0.0, x["f"])
+            kz = _P.zone_limit_scale(unt, trusted, cfg.zone_limit_pct, cfg.zone_limit_kw)
+            zl["zone_limit_kw"] = _P.zone_limit(trusted, cfg.zone_limit_pct, cfg.zone_limit_kw)
+            if kz < 1.0:
+                for aid in unt:
+                    rows[aid]["c"] = rows[aid]["f"] + kz * unt[aid]
+                    zl["zone_limit_cut_kw"] += (1.0 - kz) * unt[aid]
         pos = {}
         for aid, x in rows.items():
             if x["c"] is not None and x["c"] > 0:
-                if k < 1.0:      # rescale only when the budget binds: f + 1.0 x (c - f) is not c in floating point
-                    x["c"] = x["f"] + k * unproven[aid]
                 pos[aid] = x["c"]
         ent = {aid: self.agents[aid]["legal_entity"] for aid in pos}
         caps = _P.contingency_scale(pos, ent, cfg.reserve_kw)
+        zl["reserve_cut_kw"] = sum((1.0 - caps[aid]) * pos[aid] for aid in caps if caps[aid] < 1.0)
         for aid, x in rows.items():
             if aid in caps and caps[aid] < 1.0:
                 x["c"] *= caps[aid]
                 x["f"] *= caps[aid]
             x["counted"] = x["v"] if x["c"] is None else _P.counted_net(x["v"], x["ref"], x["c"])
+        zl["untested_kw"] = sum(max(0.0, x["c"] - x["f"]) for x in rows.values() if x["c"] is not None and x["c"] > 0)
+        self._last_zl = zl
         # expected shortfall from unproven capacity after both caps (the portfolio budget's measure, report only)
         self._last_es_kw = sum(max(0.0, x["c"] - x["f"]) * (1.0 - _P.rate(self.proven_state[aid]))
                                for aid, x in rows.items() if x["c"] is not None and x["c"] > 0)
@@ -1396,6 +1421,7 @@ class Exchange:
                 snap[t] = {aid: {"v": x["v"], "ref": x["ref"], "idle": x["idle"], "c": x["c"], "f": x["f"]}
                            for aid, x in cv.items()}
                 snap[t]["_es_kw"] = self._last_es_kw
+                snap[t]["_zl"] = dict(self._last_zl)
             if call["binding"]:
                 self.proven_snap[call["call_id"]] = snap
         call["aggregated"] = True
@@ -1421,9 +1447,9 @@ class Exchange:
             if row is None:
                 continue
             fleet = {"counted_kw": 0.0, "firm_kw": 0.0, "delivered_kw": 0.0, "delivered_firm_kw": 0.0,
-                     "expected_shortfall_unproven_kw": row.get("_es_kw", 0.0)}
+                     "expected_shortfall_unproven_kw": row.get("_es_kw", 0.0), **row.get("_zl", {})}
             for aid, x in row.items():
-                if aid == "_es_kw":
+                if aid in ("_es_kw", "_zl"):
                     continue
                 if x["c"] is None or x["ref"] is None:
                     continue
@@ -1472,7 +1498,7 @@ class Exchange:
             return None
         from exchange import proven as _P
         return {"config": self.config["proven_capacity"], "events": self.proven_events, "steps": self.proven_steps,
-                "misses": self.proven_misses,
+                "misses": self.proven_misses, "initial": self.proven_initial,
                 "final": {aid: {"proven_kw": s.proven_kw, "rate": _P.rate(s), "new": s.new,
                                 "clean_calls": s.clean_calls} for aid, s in self.proven_state.items()}}
 

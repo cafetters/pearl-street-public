@@ -80,12 +80,15 @@ class GridOperator:
                  zone: str, headroom_kw: float, layer_kw: float, price_cap: float, post_hour: int = 9,
                  gate_lead_steps: int = 4, rounds: int | str = 1, nominations: bool = False, nom_lead_steps: int = 4,
                  idle_net=None, info_hour: int = 12, prep_clearing: bool = False, priorities: bool = False,
-                 price_mode: bool = False, nomination_span: str | float = "horizon"):
+                 price_mode: bool = False, nomination_span: str | float = "horizon", call_dates=None):
         """idle_net: the participants' total site net (kW per step) with batteries idle, part of the operator's own
         forecast. Needed to turn the nominated aggregate into a re-forecast.
         rounds: a count, or "info" to schedule residual rounds by when price-informed nominations exist.
         price_mode (D53, arm C): no needs. The zone target goes to the exchange at the first post, calls cover the
-        rest of the horizon, and price_round_steps() says where the simulator runs price rounds."""
+        rest of the horizon, and price_round_steps() says where the simulator runs price rounds.
+        call_dates (the next proven-capacity run, owner Nov 23: calls spread like real events; None = every day, as
+        before): local dates (YYYY-MM-DD) that get calls; every other day keeps its post and target but gets no call,
+        so its batteries act alone there."""
         if not nominations and rounds != 1:
             raise ValueError("more than one round needs nominations")
         if rounds != "info" and not (isinstance(rounds, int) and rounds >= 1):
@@ -99,6 +102,11 @@ class GridOperator:
         self.step_h = (ts_local[1] - ts_local[0]).total_seconds() / 3600.0 if len(ts_local) > 1 else 0.25
         T = len(clock_iso)
         days = ts_local.normalize()
+        if call_dates is not None:
+            want = {pd.Timestamp(str(d)).date() for d in call_dates}     # raises on a date that does not exist
+            have = {d.date() for d in days.unique()}
+            if not want <= have:
+                raise ValueError(f"call_dates outside the slice: {sorted(str(d) for d in want - have)}")
         self.days = []
         for j, day in enumerate(days.unique()):
             steps = np.flatnonzero(days == day)
@@ -124,6 +132,8 @@ class GridOperator:
                     gates.append(deadline + gate_lead_steps)
             if nominations:
                 calls.append((gates[-1], gates[-1] + nom_lead_steps, True))
+            if call_dates is not None and day.date() not in want:
+                calls = []
             self.days.append({"post": post, "gates": gates, "calls": calls, "steps": steps, "target": None,
                               "info": info if rounds == "info" else None})
         self.T = T

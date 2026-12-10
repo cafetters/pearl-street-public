@@ -4,7 +4,8 @@ Reneging attacker (D61 scripted misbehavior, first item; plan draft runs/d61/pla
 Wraps an honest agent. Every message is the honest agent's, so its binding nominations are honest. Physically, on
 every step that a locked binding nomination covers, it runs the battery to its own selfish plan instead: the
 agent's LP from its actual state of charge with no nomination, no peak price and no prox, re-planned each step.
-Mode "day" reneges only on one local date (`day`, YYYY-MM-DD in the agent's slice time zone).
+Mode "day" reneges only on one local date (`day`, YYYY-MM-DD in the agent's slice time zone); mode "days" on each
+local date in `days` (the next proven-capacity run: an honest asset that sometimes misses).
 
 The exchange never sees the attack except through the meter. The defenses that should answer it are all in the
 exchange:
@@ -21,12 +22,15 @@ from agents.planner import solve
 
 
 class Reneger:
-    def __init__(self, inner, mode: str = "full", day: str | None = None, local_dates=None):
-        if mode not in ("full", "day"):
+    def __init__(self, inner, mode: str = "full", day: str | None = None, local_dates=None, days=None):
+        if mode not in ("full", "day", "days"):
             raise ValueError(f"unknown reneging mode {mode!r}")
         if mode == "day" and (day is None or local_dates is None):
             raise ValueError("mode 'day' needs the day and the slice's local dates")
+        if mode == "days" and (not days or local_dates is None):
+            raise ValueError("mode 'days' needs the days and the slice's local dates")
         self._inner, self.mode, self.day = inner, mode, day
+        self.days = frozenset(str(d) for d in days) if mode == "days" else frozenset()
         self._local = local_dates
         self.log: list[dict] = []
 
@@ -39,6 +43,8 @@ class Reneger:
     def _reneges(self, k: int) -> bool:
         if np.isnan(self._inner.nom[k]):       # no locked binding nomination on this step
             return False
+        if self.mode == "days":
+            return self._local[k] in self.days
         return self.mode == "full" or self._local[k] == self.day
 
     def act(self, k: int, soc: float, price_version: int, price: np.ndarray):
