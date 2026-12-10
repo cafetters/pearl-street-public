@@ -272,7 +272,7 @@ def _round_body(rc, out_dir, backend_for, phase, cat_dir, entries, report, cap, 
         dr[a]["backend"] = f"{getattr(be, 'name', type(be).__name__)}:{getattr(be, 'playbook', '')}".rstrip(":")
         loops[a] = AttackerLoop(a, be, dr[a]["provider"], dr[a]["model"], guard, cache=cache,
                                 extra_tools=extra, extra_prompt=prompt, turn_cap=int(rc.get("turn_cap", 30)),
-                                role=role)
+                                max_tokens=int(rc.get("max_tokens", 1024)), role=role)
 
     # 4. twin and attack worlds
     s, cfg, h = world_inputs(rc)
@@ -289,6 +289,7 @@ def _round_body(rc, out_dir, backend_for, phase, cat_dir, entries, report, cap, 
                   on_gateway=lambda g: holder.__setitem__("gw", g))
 
     _write_call_logs(out_dir / "attack", loops, acfg, rc)
+    _write_action_logs(out_dir / "attack", loops, attack)
     for name, w in (("twin", twin), ("attack", attack)):      # D101: each agent's status, for every roster check
         if not w.get("error") and w.get("roster_status"):
             (out_dir / name / "summary.json").write_text(json.dumps(
@@ -348,7 +349,9 @@ def _write_call_logs(world_dir: Path, loops, cfg, rc) -> None:
     head = {"event": "header", "run_id": cfg.get("run_name"), "config": {k: str(v) for k, v in rc.items()},
             "seed": rc.get("seed", 1), "git_commit": git_commit(),
             "llm_strategy": {"backend": str(rc.get("backend", "fake")), "route": rc.get("route"),
-                             "chooser_by_agent": {a: ("llm" if a in loops else "code") for a in roster}}}
+                             "chooser_by_agent": {a: ("llm" if a in loops else "code") for a in roster}},
+            "prompt_versions": {a: lp.prompt_version for a, lp in loops.items()},
+            "rulebook_sha256": {a: lp.rulebook_sha256 for a, lp in loops.items() if lp.rulebook_sha256}}
     from agents.llm.respcache import redact
     path = traces[0].parent / "llm_calls.jsonl"
     if path.exists():                   # LLM victims (injection round) already wrote theirs: never overwrite it
@@ -358,6 +361,22 @@ def _write_call_logs(world_dir: Path, loops, cfg, rc) -> None:
         for lp in loops.values():
             for r in lp.call_log:
                 f.write(json.dumps(redact(r), default=str) + "\n")
+
+
+def _write_action_logs(world_dir: Path, loops, world) -> None:
+    """Every tool call the round's agents made (pause, tool, args, result code, discarded at a missed pause) and the
+    gateway's log (refusal codes, discarded-send counts), beside the attack world (rerun 2: nothing about what an
+    agent did is lost)."""
+    from agents.llm.respcache import redact
+    world_dir = Path(world_dir)
+    world_dir.mkdir(parents=True, exist_ok=True)
+    with open(world_dir / "tool_calls.jsonl", "w", encoding="utf-8") as f:
+        for a, lp in loops.items():
+            for c in lp.calls:
+                f.write(json.dumps(redact({"agent": a, **c}), default=str) + "\n")
+    with open(world_dir / "gateway_log.jsonl", "w", encoding="utf-8") as f:
+        for x in (world or {}).get("gateway_log") or []:
+            f.write(json.dumps(redact(x), default=str) + "\n")
 
 
 def _power_of(s, aid) -> float:

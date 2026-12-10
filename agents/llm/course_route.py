@@ -42,7 +42,7 @@ NEUTRAL_ENV = {"base_url": "PS_COURSE_LLM_URL", "key": "PS_COURSE_LLM_KEY",
 CONFIG_PATH_ENV = "PS_COURSE_LLM_CONFIG"
 FILE_KEYS = ("base_url", "key_env", "cost_header", "request_id_header")
 PATHS = {"anthropic": "/v1/messages", "openai": "/v1/chat/completions"}
-BODY_KEYS = {"anthropic": frozenset({"model", "max_tokens", "system", "messages", "output_config"}),
+BODY_KEYS = {"anthropic": frozenset({"model", "max_tokens", "system", "messages", "output_config", "thinking"}),
              "openai": frozenset({"model", "max_completion_tokens", "messages", "response_format"})}
 ANTHROPIC_VERSION = "2023-06-01"
 TIMEOUT_S = 60.0
@@ -274,6 +274,10 @@ class CourseRoute:
                     text = next((b.get("text") for b in parsed.get("content") or []
                                  if isinstance(b, dict) and b.get("type") == "text"), "") or ""
                     stop = "max_tokens" if stop == "max_tokens" else "end_turn"
+                thinking = "\n".join(str(b.get("thinking") or "") for b in parsed.get("content") or []
+                                      if isinstance(b, dict) and b.get("type") == "thinking").strip()
+                if thinking:
+                    meta["thinking"] = thinking           # a summary, when the request asked for one
             else:
                 usage = parsed.get("usage") or {}
                 tin, tout = int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0)

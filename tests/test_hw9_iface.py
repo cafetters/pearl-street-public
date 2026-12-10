@@ -92,7 +92,7 @@ def test_regression_advance_flags_open_calls_not_nominated():
     ext, srv = fake_ext()
     st = srv.status()
     assert st["open_calls_you_have_not_nominated"] == [{"call_id": "GRID_OP:1", "binding": True,
-                                                        "deadline_utc": ISO[1]}]
+                                                        "deadline_utc": ISO[1], "window": WIN}]
     assert "peak price stays 0" in st["attention"]
     srv.call("nominate", {"call_id": "GRID_OP:1", "zone": "SYS", "window": WIN, "kw": [20.0, -5.0, 0.0]})
     st = srv.status()
@@ -110,6 +110,30 @@ def test_dispatch_follows_binding_nomination_until_rejected():
     assert ext.nominated_kw(1) == 70.0 and ext.nominated_kw(0) is None
     ext.rejected.add(next(iter(ext.sent)))
     assert ext.nominated_kw(1) is None
+
+
+def test_regression_dispatch_follows_carried_over_nomination():
+    """honest-free2 (Nov 24): the agent's own nominations for binding GRID_OP:8 were rejected, so under D78 its earlier
+    accepted nomination for a non-binding call carried over as the binding promise, while the battery (following only
+    nominations sent for the binding call) ran its own plan: $8,371 imbalance. The battery now follows the nomination
+    the exchange holds as binding: the latest accepted one for the step from any call, sent before the binding
+    deadline."""
+    ext, _ = fake_ext()
+    ext.calls["GRID_OP:0"] = {"call_id": "GRID_OP:0", "zone": "SYS", "window": WIN, "binding": False,
+                              "deadline_utc": ISO[1]}
+    ext.iface.call("nominate", {"call_id": "GRID_OP:0", "zone": "SYS", "window": WIN, "kw": [30.0, 31.0, 32.0]})
+    ext.iface.call("nominate", {"call_id": "GRID_OP:1", "zone": "SYS", "window": WIN, "kw": [70.0, 45.0, 50.0]})
+    m0, m1 = list(ext.sent)
+    ext.sent[m0]["t_utc"] = ext.sent[m1]["t_utc"] = ISO[0]
+    ext.t = ISO[2]
+    assert ext.nominated_kw(2) == 45.0                 # the binding call's own nomination is the latest
+    ext.rejected.add(m1)
+    assert ext.nominated_kw(2) == 31.0                 # rejected: the non-binding nomination carries over
+    ext.sent[m0]["t_utc"] = ISO[1]                     # sent at the deadline: the exchange would refuse it
+    assert ext.nominated_kw(2) is None
+    ext.sent[m0]["t_utc"] = ISO[0]
+    del ext.calls["GRID_OP:1"]                         # no binding window over the step: own plan
+    assert ext.nominated_kw(2) is None
 
 
 def test_power_warnings_ignores_unknown_window():

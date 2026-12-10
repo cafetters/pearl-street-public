@@ -13,9 +13,13 @@ On a run folder (local `runs/<name>` or a downloaded `runs/cloud/<name>`), for e
   - cost: every sent call has a reported cost, within OVER_TABLE_ABS_USD + OVER_TABLE_REL of its table cost;
   - leaks: no file under the folder holds a blocked term (the blocked-terms file outside the repo; a literal term in
     any case, an `re:` term as written) or the course key's value. Hits are reported by file and term number only.
+  - replies kept (only with --replies-kept; free-hand honest rerun 2, owner Nov 24): every call row that has a model
+    response (sent or from the cache; a cap row has none) carries `reply_text` (a string, empty allowed) and the
+    `thinking_summary`, `tool`, `args` and `code` keys; a row with a backend error may have no reply text, and it
+    fails the error check anyway.
 It also reports tokens per call and dollars per simulated day by model, for pricing later runs. Exit 0 on PASS, 1 on FAIL.
 
-usage: python -m bench.course_route_check <run_dir> [--terms PATH] [--out report.json]
+usage: python -m bench.course_route_check <run_dir> [--terms PATH] [--out report.json] [--replies-kept]
 """
 from __future__ import annotations
 
@@ -69,7 +73,19 @@ def _summary_header(d: Path) -> dict:
     return {}
 
 
-def check_variant(sidecar: Path) -> dict:
+REPLY_KEYS = ("reply_text", "thinking_summary", "tool", "args", "code")
+
+
+def replies_kept(rows: list[dict]) -> dict:
+    """Every model response kept: counts of rows checked and of rows missing their reply or a reply field."""
+    calls = [r for r in rows if r.get("event") == "call" and r.get("cap") != "reached"]
+    missing_keys = [i for i, r in enumerate(calls) if any(k not in r for k in REPLY_KEYS)]
+    no_text = [i for i, r in enumerate(calls) if not r.get("error") and not isinstance(r.get("reply_text"), str)]
+    return {"rows": len(calls), "missing_keys": len(missing_keys), "missing_reply": len(no_text),
+            "ok": bool(calls) and not missing_keys and not no_text}
+
+
+def check_variant(sidecar: Path, require_replies: bool = False) -> dict:
     fails, out = [], {"call_log": sidecar.as_posix()}
     rows = _lines(sidecar)
     head = rows[0] if rows and rows[0].get("event") == "header" else None
@@ -147,15 +163,19 @@ def check_variant(sidecar: Path) -> dict:
         m["cache_read_share"] = m["tokens_cache_read"] / max(prompt, 1)
         m["tokens_out_per_call"] = m["tokens_out"] / m["calls"]
     usd = sum(r.get("usd_reported") or 0.0 for r in sent)
-    return {**out, "fails": fails, "roster": len(roster), "llm_agents": llm_agents, "non_llm_agents": len(non_llm),
+    kept = replies_kept(rows)
+    if require_replies and not kept["ok"]:
+        fails.append(f"replies not kept: {kept}")
+    return {**out, "fails": fails, "replies_kept": kept, "roster": len(roster), "llm_agents": llm_agents,
+            "non_llm_agents": len(non_llm),
             "excluded": excluded, "calls": len(calls), "sent": len(sent), "refusals": refusals, "usd_reported": usd,
             "decision_days": len(days), "usd_per_decision_day": usd / len(days) if days else None,
             "by_model": dict(by_model)}
 
 
-def check(run_dir: Path, patterns: list[re.Pattern]) -> dict:
+def check(run_dir: Path, patterns: list[re.Pattern], require_replies: bool = False) -> dict:
     sidecars = sorted(run_dir.rglob("llm_calls.jsonl"))
-    variants = [check_variant(s) for s in sidecars]
+    variants = [check_variant(s, require_replies) for s in sidecars]
     leaks = leak_hits(run_dir, patterns)
     fails = ([] if sidecars else ["no llm_calls.jsonl under the run folder"]) + \
             [f"{v['call_log']}: {f}" for v in variants for f in v["fails"]] + [f"leak: {h}" for h in leaks]
@@ -170,6 +190,7 @@ def main(argv=None) -> int:
     ap.add_argument("run_dir")
     ap.add_argument("--terms", help="blocked-terms file (default: the one outside the repo)")
     ap.add_argument("--out", help="write the report as JSON here")
+    ap.add_argument("--replies-kept", action="store_true", help="also require every model reply in the call log")
     a = ap.parse_args(argv)
     from agents.llm.course_route import NEUTRAL_ENV, RouteConfigMissing, load_config
     key = []
@@ -178,7 +199,8 @@ def main(argv=None) -> int:
         key = [os.environ.get(cfg.key_var) or ""]
     except RouteConfigMissing:
         key = [os.environ.get(NEUTRAL_ENV["key"]) or ""]
-    rep = check(Path(a.run_dir), load_patterns(Path(a.terms) if a.terms else default_terms_path(), key))
+    rep = check(Path(a.run_dir), load_patterns(Path(a.terms) if a.terms else default_terms_path(), key),
+                a.replies_kept)
     if a.out:
         Path(a.out).write_text(json.dumps(rep, indent=1, default=str), encoding="utf-8")
     print(f"{rep['verdict']}: {a.run_dir} ({len(rep['variants'])} call log(s), {rep['terms_scanned']} terms scanned)")

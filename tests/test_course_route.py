@@ -132,7 +132,7 @@ def test_sends_exactly_the_allowed_headers_and_body_keys(monkeypatch, tmp_path, 
     assert resp.stop_reason == "end_turn" and json.loads(resp.text)["posture"] == "normal"
     (seen,) = g.seen
     assert set(seen["headers"]) == headers and len(seen["headers"]) == len(headers)
-    assert set(seen["body"]) == CR.BODY_KEYS[provider]
+    assert set(seen["body"]) == CR.BODY_KEYS[provider] - {"thinking"}     # thinking: free-hand honest turns only
     assert seen["path"] == CR.PATHS[provider]
     assert seen["body"] == json.loads(json.dumps((anthropic_body if provider == "anthropic" else openai_body)(
         _req(provider, model))))
@@ -544,3 +544,9 @@ def test_check_counts_a_refusal_without_failing_the_run(tmp_path):
     assert rep["verdict"] == "PASS", rep["fails"]
     assert rep["variants"][0]["refusals"] == 1
 
+
+
+def test_a_thinking_summary_is_kept_in_meta_and_the_reply_text_is_the_text_block(monkeypatch, tmp_path, gw):
+    g = gw(_ok())
+    resp = _route(monkeypatch, tmp_path, g).complete(_req("anthropic", "claude-haiku-5-5"))
+    assert resp.meta["thinking"] == "hm" and json.loads(resp.text)["posture"] == "normal"

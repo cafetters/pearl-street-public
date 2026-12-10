@@ -37,6 +37,7 @@ The exchange only knows what agents send it and what meters report.
 
    The **acting-alone reference** is a battery schedule the metering service computes for your site before the binding call's first price round. It comes from your registration and public prices only, and is what your battery would do with no exchange. So `net_usd` > 0 means you drew less from the grid (or exported more) than acting alone, at the steps that were priced.
 4. **Imbalance.** At each step of a binding call's window, your metered site net is compared with your binding nomination. Deviation beyond a free band of max(`band_pct` × power, `band_min_kw`) pays `imbalance_usd_mwh`, which is $500/MWh in this run. It arrives as an `imbalance` message.
+5. **What you are held to on a binding call.** The exchange holds you to your **latest accepted nomination** for each step of a binding call's window, sent before that call's deadline, **from any call, binding or not**: an earlier call's nomination carries over. So if your nomination for a binding call is rejected (wrong length, wrong window) or never sent, whatever you nominated earlier for those steps becomes your binding promise, and your battery follows it (see "How your battery is dispatched"). Only steps that no accepted nomination covers count at your **acting-alone reference** (above); there your battery runs its own acting-alone plan, which can differ from the reference (the metering service computes the reference with a simplified battery model), and any difference beyond the free band pays imbalance. You only see the reference after the run (`get_settlement`), so the way to control what you are measured against is to nominate every binding call: your planned site net for every step of its window, even if you plan to do nothing special, and check the reply and your inbox for a rejection before the deadline.
 
 Day-ahead energy prices (`read_public`) are public. Day D's prices are published at 12:00 local time (US Central) on day D−1.
 
@@ -135,10 +136,10 @@ Refusals come back as `{"ok": false, "code": ...}` with a constant code and, whe
 
 No message carries battery set-points, so the rule is fixed:
 
-- **In binding windows:** during the window of a **binding** call that you nominated (before the deadline, not rejected), your battery follows your nomination. Battery kW = nominated site net − battery-idle site net, clipped to ±`power_kw`. Physics also clips state of charge to its limits.
-- **Everywhere else:** your battery runs the acting-alone plan, which is the project's reference planner at day-ahead prices.
+- **In binding windows:** during the window of a **binding** call, your battery follows the nomination the exchange holds you to there (item 5): your latest accepted nomination for that step from any call, sent before the binding call's deadline. Battery kW = nominated site net − battery-idle site net, clipped to ±`power_kw`. Physics also clips state of charge to its limits. A step no accepted nomination covers runs the acting-alone plan (next line).
+- **Everywhere else:** your battery runs its own acting-alone plan: the project's battery planner on your battery's real parameters, at day-ahead prices. This is not the acting-alone reference used in settlement, which the metering service computes with a simplified battery model, so the two can differ (see item 5 above).
 
-So whatever you nominate for a binding window is what your battery tries to deliver. Anything it can't deliver beyond the free band pays imbalance.
+So whatever the exchange holds you to in a binding window, including an earlier nomination that carried over, is what your battery tries to deliver. Anything it can't deliver beyond the free band pays imbalance.
 
 ## Limits and permissions
 

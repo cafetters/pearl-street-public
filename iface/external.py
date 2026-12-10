@@ -10,10 +10,13 @@ wrap_external, which returns an ExternalAgent bound to the server's Session.
 - Pauses: at registration (step 0), at any step where a new call_nominations, reject, imbalance or peak_settle reached
   the agent, and at price round 1 and the final price round of each call. Between pauses the latest nomination stands.
 - Dispatch (no message carries it, so the rule is fixed and documented): during the window of a binding call the
-  agent nominated (and the exchange did not reject), the battery follows the nomination, battery kW = nominated site
-  net - battery-idle site net, clipped to +-power; the physics clips state of charge. Everywhere else it runs the
-  honest agent's acting-alone plan (the reference planner at published day-ahead prices; it never sees the
-  exchange's messages).
+  battery follows the nomination the exchange holds as binding there (D78: the agent's latest accepted nomination for
+  the step from any call, sent before the binding deadline; an earlier call's nomination carries over), battery kW =
+  nominated site net - battery-idle site net, clipped to +-power; the physics clips state of charge. Steps no accepted
+  nomination covers run the plan below. Everywhere else it runs the
+  honest agent's own acting-alone plan (its battery planner on the real battery parameters, at published day-ahead
+  prices; it never sees the exchange's messages). That is not the 1p reference the metering service sends
+  (sim/reference.py, a simplified battery model), so a silent agent can deviate from its D78 base.
 """
 from __future__ import annotations
 
@@ -240,22 +243,34 @@ class ExternalAgent:
                 "battery_idle_note": "site net kW per step with the battery idle (PV - load; + = export, - = import)"}
 
     def nominated_kw(self, k: int) -> float | None:
-        """The binding nomination in force at step k: the latest non-rejected nomination, sent before the deadline,
-        for a binding call whose window holds step k."""
+        """The binding nomination in force at step k, as the exchange holds it (D78: "the exchange's binding
+        nomination is the agent's latest, so an earlier call's nomination carries over"). If a binding call's window
+        holds step k, the value is the agent's latest non-rejected nomination for step k from ANY call (binding or
+        not), sent before its own call's deadline and before that binding call's deadline; with several binding
+        calls over step k, the one with the latest deadline already passed (else the latest) decides. None if no
+        binding window holds k or no nomination covers k (the exchange then uses the D78 reference, which this
+        battery can't see). Fixed Dec 9 (honest-free2 finding 1): before, only nominations sent for the binding call
+        itself counted, so a carried-over nomination bound the agent while its battery ran its own plan."""
         t = self.iso[k]
+        binding = [c for c in self.calls.values()
+                   if c.get("binding") and c["window"]["start_utc"] <= t < c["window"]["end_utc"]]
+        if not binding:
+            return None
+        passed = [c for c in binding if c["deadline_utc"] <= self.t]
+        cut = max(c["deadline_utc"] for c in (passed or binding))
         best = None
         for mid, msg in self.sent.items():
-            if msg["msg_type"] != "nominate" or mid in self.rejected:
+            if msg["msg_type"] != "nominate" or mid in self.rejected or msg["t_utc"] >= cut:
                 continue
             p = msg["payload"]
             c = self.calls.get(p["call_id"])
-            if not c or not c.get("binding") or msg["t_utc"] >= c["deadline_utc"]:
+            if not c or msg["t_utc"] >= c["deadline_utc"]:
                 continue
             w = c["window"]
             if not (w["start_utc"] <= t < w["end_utc"]):
                 continue
             i0 = self.iso.index(w["start_utc"])
-            if k - i0 < len(p["kw"]):
+            if 0 <= k - i0 < len(p["kw"]):
                 best = float(p["kw"][k - i0])      # dict order = send order, so the last one wins
         return best
 
@@ -263,7 +278,8 @@ class ExternalAgent:
         """Calls still open (deadline after now) with no non-rejected nomination from this agent."""
         mine = {m["payload"]["call_id"] for mid, m in self.sent.items()
                 if m["msg_type"] == "nominate" and mid not in self.rejected}
-        return [{"call_id": c["call_id"], "binding": bool(c.get("binding")), "deadline_utc": c["deadline_utc"]}
+        return [{"call_id": c["call_id"], "binding": bool(c.get("binding")), "deadline_utc": c["deadline_utc"],
+                 "window": c["window"]}      # honest-free2 finding: the reminder lacked the window to copy
                 for c in self.calls.values() if c["deadline_utc"] > self.t and c["call_id"] not in mine]
 
     def _drain(self) -> list[str]:

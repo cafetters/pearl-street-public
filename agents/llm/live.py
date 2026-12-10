@@ -16,8 +16,11 @@ def anthropic_body(req) -> dict:
     out_cfg = {"effort": req.effort}
     if req.schema:
         out_cfg["format"] = {"type": "json_schema", "schema": req.schema}
-    return {"model": req.model, "max_tokens": req.max_tokens, "system": req.system,
+    body = {"model": req.model, "max_tokens": req.max_tokens, "system": req.system,
             "messages": [{"role": "user", "content": req.user}], "output_config": out_cfg}
+    if req.kind == "honest_turn":     # free-hand honest agent (rerun 2): keep a summary of its reasoning
+        body["thinking"] = {"type": "adaptive", "display": "summarized"}
+    return body
 
 
 def openai_body(req) -> dict:
