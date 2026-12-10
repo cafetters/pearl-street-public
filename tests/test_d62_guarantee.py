@@ -182,7 +182,9 @@ def test_spans_reject_bad_deadlines():
 # ---- the run and the exchange ----
 def _cfg(**kw):
     from tests.test_d58_margin import _cfg as base
-    return base(**{"nomination_span": "horizon", **kw})         # D86 flip (Nov 6): D62 refuses any other span
+    # D86 flip (Nov 6): D62 refuses any other span. D109 (Nov 24): D62 was built and tested with D78 off; these tests
+    # check D62 alone, so silent_reference stays off here unless a test sets it
+    return base(**{"nomination_span": "horizon", "silent_reference": False, **kw})
 
 
 @pytest.fixture(scope="module")

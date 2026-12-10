@@ -513,7 +513,8 @@ def test_1p_run_sends_the_metering_reference_settles_on_it_and_replays(tmp_path)
     from sim.run_m1 import run_variant
     from tests.test_replay import CFG_M11, synthetic_slice
     cfg = {**CFG_M11, "rounds": "info", "price_mode": True, "plan_to_nomination": True,
-           "release_superseded_lock": True, "price_rounds_per_gate": 10, "settlement_reference": "selfish_1p"}
+           "release_superseded_lock": True, "price_rounds_per_gate": 10, "settlement_reference": "selfish_1p",
+           "silent_reference": False}      # D56 alone: binding calls only (D109 turns D79's extra references on)
     s = synthetic_slice()
     part = np.arange(2)
     r = run_variant(cfg, s, part, tmp_path, headroom_mw=0.03)

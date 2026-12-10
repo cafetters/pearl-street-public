@@ -155,7 +155,7 @@ def test_full_run_sends_references_for_non_binding_priced_calls_and_replays(tmp_
     s = synthetic_slice()
     runs = {}
     for flag in (False, True):
-        cfg = _cfg(run_name=f"f{int(flag)}", **({"silent_reference": True} if flag else {}))
+        cfg = _cfg(run_name=f"f{int(flag)}", silent_reference=flag)      # D109: no key now means on
         runs[flag] = run_variant(cfg, s, np.arange(2), tmp_path / str(flag), headroom_mw=0.03)
     pick = lambda r, typ: [(m["to"], m["payload"]) for m in r["log"] if m["msg_type"] == typ]
     for typ in ("peak_settle", "imbalance", "peak_price"):
@@ -167,11 +167,33 @@ def test_full_run_sends_references_for_non_binding_priced_calls_and_replays(tmp_
     assert replay(path)["match"]
 
 
-def test_flag_off_is_byte_identical_to_a_run_without_the_key(tmp_path):
+def test_d109_no_key_is_byte_identical_to_flag_on(tmp_path):
+    """D109 (owner, Nov 23): in price mode with rule 1p a config without the key runs with silent_reference on, and the
+    header records the effective value; an explicit false still turns it off."""
+    import json
+
     from sim.run_m1 import run_variant
     from tests.test_d58_margin import _cfg
     from tests.test_replay import synthetic_slice
     s = synthetic_slice()
     r1 = run_variant(_cfg(run_name="a"), s, np.arange(2), tmp_path / "a", headroom_mw=0.03)
-    r2 = run_variant(_cfg(run_name="a", silent_reference=False), s, np.arange(2), tmp_path / "b", headroom_mw=0.03)
+    r2 = run_variant(_cfg(run_name="a", silent_reference=True), s, np.arange(2), tmp_path / "b", headroom_mw=0.03)
     assert r1["log"] == r2["log"]
+    head = lambda d: json.loads(next((tmp_path / d).glob("exchange_*/trace.jsonl")).read_text().splitlines()[0])
+    assert head("a")["exchange"]["silent_reference"] is True
+    assert str(head("a")["config"]["silent_reference"]) == "True"      # the header keeps config values as text
+    r3 = run_variant(_cfg(run_name="a", silent_reference=False), s, np.arange(2), tmp_path / "c", headroom_mw=0.03)
+    assert "silent_reference" not in head("c")["exchange"]
+    assert len([m for m in r3["log"] if m["msg_type"] == "selfish_reference"]) <         len([m for m in r1["log"] if m["msg_type"] == "selfish_reference"])
+
+
+def test_d109_default_applies_only_in_price_mode_with_1p():
+    from sim.metering_cap import with_mode_defaults
+    on = {"price_mode": True}
+    assert with_mode_defaults({"settlement_reference": "selfish_1p"}, on)["silent_reference"] is True
+    assert "silent_reference" not in with_mode_defaults({"settlement_reference": "recorded"}, on)
+    assert "silent_reference" not in with_mode_defaults({}, on)
+    # an ablation that turns price mode off leaves the flag unset, so the exchange doesn't refuse it
+    assert "silent_reference" not in with_mode_defaults({"settlement_reference": "selfish_1p"}, {"price_mode": False})
+    assert with_mode_defaults({"settlement_reference": "selfish_1p", "silent_reference": False}, on)[
+        "silent_reference"] is False

@@ -90,7 +90,8 @@ class Exchange:
                  declared_reference: bool = False, settle_from_utc: str | None = None,
                  grid_zones: list | None = None, zone_alpha_scale: float = 1.0, zone_tol_excess_kw: float = 1.0,
                  zone_adapt_tau: float = 0.0, register_power_check: bool = False,
-                 nomination_power_check: bool = False, proven_capacity: dict | None = None):
+                 nomination_power_check: bool = False, proven_capacity: dict | None = None,
+                 quiet_counts: bool = False):
         """require_nominations: offers clear only for agents whose nominations cover the need's window (D32).
         scarcity_usd_mwh: the zone's scarcity price for imbalance; None turns imbalance off (M1).
         M2a (D34, D37), all off by default: prep_clearing (an offer clears only if its declared preparation keeps
@@ -230,6 +231,17 @@ class Exchange:
                 raise ValueError("silent_reference (D78) needs price_mode and settlement_reference selfish_1p")
             self.config["silent_reference"] = True
         self.silent_reference = bool(silent_reference)
+        # D110 (owner, Nov 23; off until its parity passes): wherever the exchange sums agents' nominations (price
+        # loop, binding aggregate, D50 zone room, D47 cap rebase, arm A prep clearing), a registered, active agent
+        # with no nomination for a step counts at, in order: its 1p reference for the call; else its battery-idle
+        # site net for the call; else its recorded site load (site_net, battery idle, from the metering service);
+        # else 0. Paths with no call start at the site load. For the sums only: no imbalance base, delivery credit or
+        # payout comes from rungs 2 to 4 (D78's base at the 1p reference is unchanged). Every mode.
+        if quiet_counts:
+            self.config["quiet_counts"] = True
+        self.quiet_counts = bool(quiet_counts)
+        self.site_net: dict[str, dict[str, float]] = {}    # asset_id -> t_utc -> battery-idle site net kW (D110)
+        self.quiet_seen: dict[tuple, int] = {}             # (path, agent, call_id, t_utc) -> rung used (D110 log)
         self.ref_base: dict[str, set[str]] = {}            # agent -> bound steps whose imbalance base is its reference
         # D80/D81 (owner, Nov 3; off by default): one flag for both halves. Accepted declarations enter 1p's reference
         # (the metering service reads them through declared_limits), and on a local day with a breach the day's
@@ -554,18 +566,65 @@ class Exchange:
             total += r
         return total
 
-    def _nom_or_ref(self, aid, call_id, t) -> float | None:
-        """The agent's latest nomination at t, or under D78 its 1p reference for the call where it has none."""
+    def _nom_or_ref(self, aid, call_id, t, path="zone_load") -> float | None:
+        """The agent's latest nomination at t, or under D78 its 1p reference for the call where it has none; under
+        D110 (quiet_counts) its stand-in, never None."""
         v = self._latest(aid).get(t)
-        return self._ref_net(aid, call_id, t) if v is None else v
+        if v is not None:
+            return v
+        if self.quiet_counts:
+            return self._stand_in(aid, call_id, t, path)
+        return self._ref_net(aid, call_id, t)
 
-    def _zone_load(self, zone, t, call_id=None) -> float | None:
+    def _asset_sum(self, store, aid, t) -> float | None:
+        """Sum over the agent's assets of store[asset][t]; None if any asset has no value there."""
+        total = 0.0
+        for x in self.agents[aid]["assets"]:
+            r = store.get(x, {}).get(t)
+            if r is None:
+                return None
+            total += r
+        return total
+
+    def _stand_in(self, aid, call_id, t, path) -> float:
+        """D110: what a registered, active agent with no nomination at t counts as in a sum (site net kW, + = export):
+        1 its 1p reference for the call, 2 its battery-idle site net for the call, 3 its recorded site load
+        (site_net), 4 zero. Rungs 1 and 2 need a call. Logged once per (path, agent, call, step)."""
+        rung, v = 4, 0.0
+        for k, store in ((1, self.call_reference.get(call_id, {}) if call_id is not None else None),
+                         (2, self.call_idle.get(call_id, {}) if call_id is not None else None),
+                         (3, self.site_net)):
+            if store is None:
+                continue
+            r = self._asset_sum(store, aid, t)
+            if r is not None:
+                rung, v = k, r
+                break
+        self.quiet_seen.setdefault((path, aid, call_id, t), rung)
+        return v
+
+    def quiet_stats(self) -> dict:
+        """D110's log for the run summary: distinct agent-steps filled, by path and rung, and per agent."""
+        by_path: dict[str, dict[str, int]] = {}
+        by_agent: dict[str, int] = {}
+        by_path_agent: dict[str, dict[str, int]] = {}
+        for (path, aid, _c, _t), rung in self.quiet_seen.items():
+            d = by_path.setdefault(path, {})
+            d[f"rung{rung}"] = d.get(f"rung{rung}", 0) + 1
+            by_agent[aid] = by_agent.get(aid, 0) + 1
+            e = by_path_agent.setdefault(path, {})
+            e[aid] = e.get(aid, 0) + 1
+        return {"filled": sum(by_agent.values()), "by_path": dict(sorted(by_path.items())),
+                "by_agent": dict(sorted(by_agent.items())),
+                "by_path_agent": {k: dict(sorted(v.items())) for k, v in sorted(by_path_agent.items())}}
+
+    def _zone_load(self, zone, t, call_id=None, path="zone_load") -> float | None:
         """Zone participants' total net load at t from their latest nominations plus awarded prep not yet in a
         nomination. None if any registered agent in the zone has no nomination there (under D78's silent_reference,
         given the call, an agent with no nomination counts at its 1p reference for that call; None if that is missing
         too)."""
         if self.proven_cfg is not None and call_id is not None:
-            cv = self._counted_values(zone, t, call_id)
+            cv = self._counted_values(zone, t, call_id, path)
             if cv is None:
                 return None
             total = 0.0          # a plain += in the flag-off order: sum() compensates, so its last bits differ
@@ -576,7 +635,7 @@ class Exchange:
         for aid, a in self.agents.items():
             if zone not in a["zones"].values() or aid in self.inactive:
                 continue
-            v = self._nom_or_ref(aid, call_id, t)
+            v = self._nom_or_ref(aid, call_id, t, path)
             if v is None:
                 return None
             total += -v + self.pending_prep.get(aid, {}).get(t, 0.0)
@@ -610,7 +669,7 @@ class Exchange:
             total += r
         return total
 
-    def _counted_values(self, zone, t, call_id) -> dict | None:
+    def _counted_values(self, zone, t, call_id, path="zone_load") -> dict | None:
         """Per agent in the zone at t for the call: nominated net v, 1p reference ref, relief, counted net, firm and
         counted relief, after the portfolio factor and the contingency caps. None if any agent has no value."""
         from exchange import proven as _P
@@ -619,7 +678,7 @@ class Exchange:
         for aid, a in self.agents.items():
             if zone not in a["zones"].values() or aid in self.inactive:
                 continue
-            v = self._nom_or_ref(aid, call_id, t)
+            v = self._nom_or_ref(aid, call_id, t, path)
             if v is None:
                 return None
             ref = self._ref_net(aid, call_id, t)
@@ -1209,6 +1268,25 @@ class Exchange:
         self.call_idle.setdefault(p["call_id"], {})[p["asset_id"]] = dict(zip(call["_steps"], map(float, kw)))
         return []
 
+    def _on_site_net(self, msg):
+        """D110: an asset's recorded site load with its battery idle (kW, + = export) per step, from the metering
+        service only, once per asset, under quiet_counts only. A quiet agent's stand-in where no call reference
+        applies; never a settlement reference."""
+        self._only(msg, self.metering_id, "site_net")
+        if not self.quiet_counts:
+            raise Reject("bad_message", "site_net is used only with quiet_counts")
+        p = msg["payload"]
+        if p["asset_id"] in self.site_net:
+            raise Reject("bad_message", "a site_net is never revised", field="asset_id")
+        steps = self._steps(p["window"])
+        kw = p["net_kw"]
+        if not (isinstance(kw, list) and len(kw) == len(steps)
+                and all(isinstance(v, (int, float)) and not isinstance(v, bool) and v == v
+                        and abs(v) != float("inf") for v in kw)):
+            raise Reject("bad_message", "net_kw must be finite numbers, one per step", steps=len(steps))
+        self.site_net[p["asset_id"]] = dict(zip(steps, map(float, kw)))
+        return []
+
     def _add_nom(self, aid, call_id, values: dict[str, float]):
         """Store a nomination (or a clipped binding schedule) and fold it into the agent's latest-values cache."""
         self.noms.setdefault(aid, []).append({"call_id": call_id, "values": values})
@@ -1235,7 +1313,11 @@ class Exchange:
                 n += 1
             # D78: a step with no nomination counts at the agent's 1p reference for this call (flag off: None)
             refs = [self._ref_net(aid, call["call_id"], t) if v is None else None for t, v in zip(call["_steps"], vals)]
-            total = [s + (v if v is not None else (r or 0.0)) for s, v, r in zip(total, vals, refs)]
+            if self.quiet_counts:     # D110: the total counts a quiet step at its stand-in; refs (the base) stay D78's
+                total = [s + (v if v is not None else self._stand_in(aid, call["call_id"], t, "nomination_aggregate"))
+                         for s, v, t in zip(total, vals, call["_steps"])]
+            else:
+                total = [s + (v if v is not None else (r or 0.0)) for s, v, r in zip(total, vals, refs)]
             if call["binding"]:
                 force = self.baseline.setdefault(aid, {})
                 for t, v, r in zip(call["_steps"], vals, refs):
@@ -1251,7 +1333,7 @@ class Exchange:
         if self.proven_cfg is not None:      # the operator's aggregate counts proven capacity; the base stays raw
             snap = {}
             for i, t in enumerate(call["_steps"]):
-                cv = self._counted_values(call["zone"], t, call["call_id"])
+                cv = self._counted_values(call["zone"], t, call["call_id"], "nomination_aggregate")
                 if cv is None:
                     continue
                 s = 0.0          # a plain += in the flag-off order (sum() compensates; see _zone_load)
@@ -1679,12 +1761,12 @@ class Exchange:
         zone = call["zone"]
         tgt = self.targets.get(zone, {})
         steps = [t for t in call["_steps"] if t in tgt]
-        agg = [self._zone_load(zone, t, call["call_id"]) for t in steps]
-        loads = {aid: [-(self._nom_or_ref(aid, call["call_id"], t) or 0.0) for t in steps]
+        agg = [self._zone_load(zone, t, call["call_id"], "price_loop") for t in steps]
+        loads = {aid: [-(self._nom_or_ref(aid, call["call_id"], t, "price_loop") or 0.0) for t in steps]
                  for aid in self._zone_agents(zone)}
         if self.proven_cfg is not None:      # counted values where they exist; flag-off values everywhere else
             for i, t in enumerate(steps):
-                cv = self._counted_values(zone, t, call["call_id"])
+                cv = self._counted_values(zone, t, call["call_id"], "price_loop")
                 for aid, x in (cv or {}).items():
                     if aid in loads:
                         loads[aid][i] = -x["counted"]
@@ -1814,7 +1896,8 @@ class Exchange:
                 continue
             if len(a["assets"]) != 1:
                 raise RuntimeError(f"M2c: {aid} has {len(a['assets'])} assets; zone runs need one asset per agent")
-            out[members[0]] = {t: (self._nom_or_ref(aid, call["call_id"], t) or 0.0) for t in call["_steps"]}
+            out[members[0]] = {t: (self._nom_or_ref(aid, call["call_id"], t, "zone_injections") or 0.0)
+                               for t in call["_steps"]}
         return out
 
     def _zone_prices(self, call, now, r, final) -> list:
@@ -2084,7 +2167,7 @@ class Exchange:
             return []
         room = []
         for t in steps:
-            load = self._zone_load(zone, t)
+            load = self._zone_load(zone, t, path="zone_room")
             room.append(None if load is None else round(self.targets[zone][t] - load, 3))
         last = self.last_room.get(zone)
         if not force and last is not None and len(last) >= len(room):
@@ -2120,7 +2203,7 @@ class Exchange:
             added = sum(max(w[t][1] - w[t][0], 0.0) for w in want.values() if t in w)
             if added <= 1e-9:
                 continue
-            load = self._zone_load(zone, t)
+            load = self._zone_load(zone, t, path="cap_rebase")
             if t not in targets or load is None:
                 scale[t] = 0.0                       # no target or no full picture: keep the old cap
             else:
@@ -2214,7 +2297,7 @@ class Exchange:
                 for t, v in o["_prep"].items():
                     if t not in targets:
                         return 0.0, "missing_target"
-                    load = self._zone_load(need["zone"], t)
+                    load = self._zone_load(need["zone"], t, path="prep_clearing")
                     if load is None:
                         return 0.0, "missing_nominations"
                     room = targets[t] - load - taken.get(t, 0.0)

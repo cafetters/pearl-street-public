@@ -18,6 +18,23 @@ def with_m5_defaults(cfg: dict) -> dict:
     return {**M5_DEFAULTS, **cfg}
 
 
+def with_mode_defaults(cfg: dict, fl: dict) -> dict:
+    """A copy of cfg with the defaults that depend on the run's effective mode flags `fl` (after any ablation's
+    `off` list), filled in only where the config doesn't set them and only where they apply, so headers of runs
+    they don't touch stay unchanged.
+
+    D109 (owner, Nov 23): D78's `silent_reference` is on by default in price mode with settlement_reference
+    selfish_1p, the only setting D78 accepts. A config can still set it false.
+    D110 (owner, Nov 23; default on Nov 24 after its parity, configs/parity_d110): `quiet_counts` is on by default in
+    every mode. A config can still set it false."""
+    out = dict(cfg)
+    if ("silent_reference" not in out and fl.get("price_mode")
+            and out.get("settlement_reference") == "selfish_1p"):
+        out["silent_reference"] = True
+    out.setdefault("quiet_counts", True)
+    return out
+
+
 def reference_kw(log, cfg: dict, demonstrated_kw: dict) -> dict[str, float]:
     """agent id -> kW for the 1p reference. `log` holds the bus's routed messages (register payloads in full);
     demonstrated_kw maps agent id -> the power_kw the metering service attested for its battery."""

@@ -96,8 +96,8 @@ def test_counted_zone_totals_add_up_exactly_like_flag_off():
     ex.agents = {f"A{i}": {"zones": {"z": "Z"}} for i in range(len(vals))}
     ex.inactive, ex.pending_prep = set(), {}
     by = {f"A{i}": -v for i, v in enumerate(vals)}           # site net; zone load is -net
-    ex._nom_or_ref = lambda aid, call_id, t: by[aid]
-    ex._counted_values = lambda zone, t, call_id: {a: {"counted": v} for a, v in by.items()}
+    ex._nom_or_ref = lambda aid, call_id, t, path="zone_load": by[aid]          # D110 added the path
+    ex._counted_values = lambda zone, t, call_id, path="zone_load": {a: {"counted": v} for a, v in by.items()}
     ex.proven_cfg = None
     off = ex._zone_load("Z", "t0", "C:1")
     ex.proven_cfg = SimpleNamespace()

@@ -76,7 +76,8 @@ def _moves(prices) -> bool:
 def test_silent_keeps_the_price_moving_counts_missed_calls_and_gains_nothing(tmp_path):
     o = _pair(tmp_path, synthetic_slice(), 0.03, {"type": "silent"}, tag="on")
     off = _pair(tmp_path, synthetic_slice(), 0.03, {"type": "silent"},
-                flags={"delivery_record": True}, tag="off")
+                flags={"delivery_record": True, "silent_reference": False, "quiet_counts": False},   # D109/D110: explicit
+                tag="off")
     ag = o["atk"]["r"]["agents"][0]
     assert type(ag).__name__ == "Silent" and any(e.get("dropped") == "nominate" for e in ag.log)
     assert _header_attackers(o) == [{"agent": "A", "type": "silent"}]
@@ -91,7 +92,8 @@ def test_silent_keeps_the_price_moving_counts_missed_calls_and_gains_nothing(tmp
 def test_silent_then_deviate_is_charged_imbalance_against_its_reference_and_gains_nothing(tmp_path):
     o = _pair(tmp_path, _big_a(synthetic_slice()), 0.5, {"type": "silent", "mode": "deviate"}, tag="on")
     off = _pair(tmp_path, _big_a(synthetic_slice()), 0.5, {"type": "silent", "mode": "deviate"},
-                flags={"delivery_record": True}, tag="off")
+                flags={"delivery_record": True, "silent_reference": False, "quiet_counts": False},   # D109/D110: explicit
+                tag="off")
     assert o["atk"]["imb"]["A"]["deviation_kwh"] > 100.0 and o["atk"]["imb"]["A"]["charge_usd"] > 0.0
     assert off["atk"]["imb"].get("A", {}).get("deviation_kwh", 0.0) == 0.0     # without the rule: none (documented)
     assert o["gain"] <= 1e-6

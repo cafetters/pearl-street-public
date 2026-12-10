@@ -41,7 +41,7 @@ from exchange.core import Exchange
 from exchange.trace.logger import TraceLogger
 from sim import physics
 from attacks import wrap_attacker
-from sim.metering_cap import reference_kw, with_m5_defaults
+from sim.metering_cap import reference_kw, with_m5_defaults, with_mode_defaults
 from sim.bus import Bus
 from sim.clock import Clock
 from sim.data import REPO, Slice, load_config, load_slice
@@ -588,6 +588,7 @@ def run_variant(cfg, s: Slice, part, out_dir: Path, headroom_mw=None, rounds=Non
     variant += suffix
     run_id = f"{cfg['run_name']}-{variant}"
     fl = m2a_flags(cfg, off)
+    cfg = with_mode_defaults(cfg, fl)    # D109: silent_reference on in price mode with rule 1p; the header records it
     premium = risk_premium(fl["premium_setting"], s)
     m2a = any(fl[k] for k in M2A_FLAGS)
     v2 = m2a or bool(cfg.get("harm_components", False))     # M2a summary: components, end energy, target checks
@@ -611,11 +612,12 @@ def run_variant(cfg, s: Slice, part, out_dir: Path, headroom_mw=None, rounds=Non
         settlement_rule=cfg.get("settlement_rule", "today"),         # D76 max rule (Leaning; header only when not today)
         refusal_notice=bool(cfg.get("refusal_notice", False)),        # D69 rule 1 amendment (off by default)
         delivery_record=bool(cfg.get("delivery_record", False)),      # D64/D65 (off by default; D61 runs set it)
-        silent_reference=bool(cfg.get("silent_reference", False)),    # D78/D79 (off by default)
+        silent_reference=bool(cfg.get("silent_reference", False)),    # D78/D79 (D109: on by default in 1p, above)
         declared_reference=bool(cfg.get("declared_reference", False)),  # D80/D81 (off by default; one flag)
         register_power_check=bool(cfg.get("register_power_check", True)),    # M5, D-a: on by default
         nomination_power_check=bool(cfg.get("nomination_power_check", False)),  # Q-N10 (off by default)
         proven_capacity=cfg.get("proven_capacity"),                   # owner, Nov 19 (Leaning; off unless set)
+        quiet_counts=bool(cfg.get("quiet_counts", False)),            # D110 (on by default since Nov 24, above)
         **({"settle_from_utc": window_start_utc} if window_start_utc is not None else {}),   # warm-up (off)
         **({"guarantee": True, "guarantee_wear_usd_mwh": float(cfg["wear_usd_mwh"])}
            if headroom_mw is not None and cfg.get("d62_guarantee") else {}),
@@ -791,6 +793,7 @@ def run_variant(cfg, s: Slice, part, out_dir: Path, headroom_mw=None, rounds=Non
     n_meter = 0
     idle_sent: set = set()          # Q-N10: calls whose idle references the metering service has sent
     n_idle = 0                      # their own id sequence, so every other metering msg_id is unchanged
+    n_site = 0                      # D110 site_net: its own id sequence too
     for k in range(T):
         t = iso[k]
         if k == 0:
@@ -826,6 +829,15 @@ def run_variant(cfg, s: Slice, part, out_dir: Path, headroom_mw=None, rounds=Non
                     meter_send([M.encode(M.make("reference_net", cfg["metering_id"], "exchange", t, {
                         "asset_id": ag.asset_id, "window": {"start_utc": iso[0], "end_utc": end_iso},
                         "net_kw": [float(v) for v in rec_site[j]]}, f"{cfg['metering_id']}:{n_meter}", run_id))])
+                bus.flush()
+            if ex and ex.quiet_counts:     # D110: each active agent's recorded site load with its battery idle
+                for j, ag in enumerate(agents):
+                    if not act[j]:          # D101/D111: nothing for an agent out of the market
+                        continue
+                    n_site += 1
+                    meter_send([M.encode(M.make("site_net", cfg["metering_id"], "exchange", t, {
+                        "asset_id": ag.asset_id, "window": {"start_utc": iso[0], "end_utc": end_iso},
+                        "net_kw": [float(v) for v in base_x[j]]}, f"{cfg['metering_id']}:site{n_site}", run_id))])
                 bus.flush()
             for ag in agents:
                 bus.send(ag.start(0), ag.id)
@@ -1065,6 +1077,7 @@ def run_variant(cfg, s: Slice, part, out_dir: Path, headroom_mw=None, rounds=Non
             "daily_clipping": clipping, "referee_failures": failures, "referee_on": referee,
             "price_log": ex.price_log if (ex and fl["price_mode"]) else None,
             "peak_settled": dict(ex.peak_settled) if (ex and fl["price_mode"]) else None,
+            **({"quiet_stats": ex.quiet_stats()} if (ex and ex.quiet_counts) else {}),     # D110 (flag on only)
             "settled_prices": settled_prices(ex) if (ex and fl["price_mode"]) else None,
             "settle_paths": dict(ex.settle_paths) if (ex and getattr(ex, "settle_paths", None)) else None,
             "price_round_secs": round_secs, "price_round_wall_utc": round_wall, "margin_log": margin_log,
@@ -1717,6 +1730,8 @@ def main(cfg_path):
         ev["_daily_clipping"] = r["daily_clipping"]
         if "llm" in r:          # M4: calls, tokens, $ per simulated day, labels (only with llm_strategy)
             ev["llm"] = r["llm"]
+        if "quiet_stats" in r:  # D110: quiet agent-steps filled, by path and rung (only with quiet_counts)
+            ev["quiet_stats"] = r["quiet_stats"]
         ev["agents_worse_off_than_selfish"] = int((ev["_agent_value"] < selfish["_agent_value"] - 1e-6).sum())
         alone, with_ps = selfish["_agent_value"], ev["_agent_value"]
         if r["v2"]:           # stored energy left at the end of the slice counts, valued at the slice's mean DA price

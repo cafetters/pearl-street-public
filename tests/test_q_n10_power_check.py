@@ -93,12 +93,14 @@ def test_a_refused_agent_counts_at_its_reference_only_with_d78(tmp_path):
     from sim.run_m1 import run_variant
     atk = [{"agent": "L", "type": "over_nominate", "factor": 3.0}]
     out = {}
-    for d78 in (False, True):
-        name = f"refused_d78_{d78}"
-        cfg = {**BASE_CFG, "run_name": name, "nomination_power_check": True, "silent_reference": d78, "attackers": atk}
+    # D110 (on by default since Nov 24) is set explicitly: False and True are D78 alone; "d110" is D110 without D78
+    for key, d78, d110 in ((False, False, False), (True, True, False), ("d110", False, True)):
+        name = f"refused_d78_{key}"
+        cfg = {**BASE_CFG, "run_name": name, "nomination_power_check": True, "silent_reference": d78,
+               "quiet_counts": d110, "attackers": atk}
         run_variant(cfg, synthetic_slice(fleet=FLEET), np.arange(3), tmp_path / name, headroom_mw=HEADROOM_MW)
         lines = next((tmp_path / name).glob("exchange_*/trace.jsonl")).read_text(encoding="utf-8").splitlines()
-        out[d78] = [json.loads(x) for x in lines[1:]]
+        out[key] = [json.loads(x) for x in lines[1:]]
     for msgs in out.values():
         rejected = {m["payload"]["ref_msg_id"] for m in _rejects(msgs, "over_power_nomination")}
         assert rejected and not [m for m in msgs if m.get("msg_type") == "nominate" and m.get("from") == "L"
@@ -109,3 +111,5 @@ def test_a_refused_agent_counts_at_its_reference_only_with_d78(tmp_path):
     assert price(out[True]) and all(p > 0.0 for p in price(out[True]))            # D78: prices form
     imb = lambda msgs: [m for m in msgs if m.get("msg_type") == "imbalance" and m.get("to") == "L"]
     assert not imb(out[False]) and imb(out[True])                                  # D78: reference base for L
+    # D110 without D78: the refused agent counts at its stand-in, so prices form, but no base and no charge for it
+    assert price(out["d110"]) and all(p > 0.0 for p in price(out["d110"])) and not imb(out["d110"])

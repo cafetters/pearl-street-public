@@ -53,6 +53,8 @@ REQUIRED = {
     "selfish_reference": ("asset_id", "call_id", "window", "net_kw"),
     # Q-N10 (owner, Nov 19; under nomination_power_check): the battery-idle site net for one call (metering only)
     "idle_reference": ("asset_id", "call_id", "window", "net_kw"),
+    # D110 (owner, Nov 23; under quiet_counts): an asset's recorded site load, battery idle, per step (metering only)
+    "site_net": ("asset_id", "window", "net_kw"),
     # D62 (Leaning): the modeled response and acting-alone paths for one binding call's stage, the relayed real-time
     # prices, and the per-agent accrual the exchange sends at the closing tick
     "modeled_response": ("asset_id", "call_id", "window", "p_net_kw", "p_discharge_kw", "p_soc_end_kwh", "q_net_kw",
@@ -215,6 +217,7 @@ SPEC = {
                           {"net_kw_registered": _L,            # D81, under declared_reference only
                            "declarations_void": _bool}),        # D82's backstop, under declared_reference only
     "idle_reference": ({"asset_id": _I, "call_id": _I, "window": _W, "net_kw": _L}, {}),
+    "site_net": ({"asset_id": _I, "window": _W, "net_kw": _L}, {}),
     "modeled_response": ({"asset_id": _I, "call_id": _I, "window": _W, "p_net_kw": _L, "p_discharge_kw": _L,
                           "p_soc_end_kwh": _N, "q_net_kw": _L, "q_discharge_kw": _L, "q_soc_end_kwh": _N}, {}),
     "rt_price": ({"window": _W, "rt_usd_mwh": _L, "end_energy_usd_kwh": _N}, {}),
