@@ -334,7 +334,7 @@ one-round option).
 - **S1** (the run finished, every file downloaded): **PASS**.
 - **S2** (`course_route_check --replies-kept`): **FAIL, on cost reconciliation only.**
   - On 8 of 62 calls, the gateway's reported cost is lower than the price table's by $0.00023. (Corrected Dec 10,
-    03:15 ET: the first write-up said the gateway didn't bill those cache reads. In fact it bills cache reads at
+    02:45 ET: the first write-up said the gateway didn't bill those cache reads. In fact it bills cache reads at
     $0.10 per million tokens, half the table's $0.20. Every call with cache reads, 61 of 62, shows the gap of
     $0.0000001 a token; it crosses the check's 1% line only on the 8 smaller calls.)
   - Every other check passed: replies kept, no leak, no backend error, no missing cost header.

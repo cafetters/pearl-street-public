@@ -46,26 +46,35 @@ participant ends below what it would earn acting alone (within the larger of 1% 
 - [f] The plan says M5's pass test is not run. The proven-capacity sweep reports firm-when-called at 1.000 in all
   162 runs, but that sweep is not M5's with-and-without-attackers test.
 
-## Open items the owner is deciding (as of Dec 9, 2026)
+## Open items the owner is deciding (as of Dec 10, 2026, 04:05 ET)
 
-From `docs/PLAN.md`: the decision log, section 7, section 11 and the Dec 9 change-log entry.
+From `docs/PLAN.md` (the decision log, section 7, section 11 and the Dec 9 change-log entry), updated with the Dec 10 overnight results named in each item.
 
 1. **Quiet agents always count (decisions D109 and D110).** These were merged into main on Dec 9. An agent that
    sends nothing is counted at its reference schedule, so it can't stop a price from forming. Retest: 1,392 tests
    passed, 0 failed, and 15 of 15 runs matched Nov 24's. Old configs now rerun differently; past results stand.
-2. **Trim over-sized nominations to the asset's power, don't refuse them (decision D107).** Decided Nov 23. The plan
-   records it as not built. The refusal version is merged but switched off.
-3. **LLM agent, next steps.** Next is a second free-hand run with an honest LLM agent (the first lost $829 against
-   its code twin, for harness reasons). After that comes plan mode for a once-a-day LLM agent: it picks bidding
-   settings and code writes every bid.
+2. **Trim over-sized nominations to the asset's power, don't refuse them (decision D107).** Built and merged
+   into main Dec 9, switched off by default (`nomination_power_check: off|refuse|trim`). With it off, 15 of 15 runs
+   match; with trim on, 15 of 15 match apart from the new idle lines. Open questions for the owner are in the plan.
+3. **LLM agent, next steps.** The free-hand honest agent's third run (Dec 9, with the carried-over-nomination
+   fix merged) lost $2,180 against its code twin (the second lost $8,433): its own malformed nominations plus D78's
+   silent rule. The once-a-day settings agent (it picks a setting, code writes every bid) passed its v3 round on
+   Dec 10 on a branch, not merged: the agent's own earnings record and a corrected sit_out line
+   (`docs/plans/daily_settings_v3_prereg.md` on branch `daily-settings`).
 4. **Zone prices on the grid (decision D99).** Still Leaning. Partial relief is recorded as a known limitation. A
    network-constrained solve that publishes its prices is a post-demo candidate, not built.
-5. **Proven capacity operating point (decision D106).** No setting chosen. The next run is designed but not
-   pre-registered.
-6. **LLM red team, round 1.** Drafted, not run; it waits for the owner. An exploratory round 1a ran Nov 24: the
-   attacker found no gain (-$204 against its twin).
-7. **M5's pass test.** Urgent mode and hosted access for outside agents are not built, so firm-when-called with
-   and without attackers is not measured.
+5. **Proven capacity operating point (decision D106).** No setting chosen. The next run ran Dec 10 (35 of 40
+   points; 5 wait for the owner's confirmation of a formula), report only, on branch `proven-next`: the zone limit
+   on untested promises cuts the sybils' undelivered energy by 88% but makes the in-call peak about 106 MW worse
+   when 200 MW of honest newcomers arrive.
+6. **LLM red team, round 1.** Ran Dec 10 with a live Sonnet 5.5 attacker
+   (`docs/plans/redteam_round1_prereg.md`). Round A (public tools): no gain (-$495.79 against its twin); the known
+   exploits stay blocked. Round B (rulebook and source code): its LLM cap was hit halfway through day one, so it
+   can't answer the gain question; unsound under the cost check as written. Both rounds' cost checks failed only
+   because the course's gateway bills cache reads at half the price table's rate.
+7. **M5's pass test.** Urgent mode and hosted access for outside agents are not built. A firm-when-called report
+   from the Dec 9 re-check runs (branch `m5-firm`, not merged): honest agents delivered 1.000 of what they promised,
+   with and without attackers; the attacker 0.888. Whether that meets M5's pass line is the owner's call.
 8. **Day-ahead vs. real-time price gap (decision D58).** Still Leaning. Our agents plan on day-ahead prices and are
    settled at real-time ones, so harm from forecast error remains. The $5 margin is the interim answer.
 
