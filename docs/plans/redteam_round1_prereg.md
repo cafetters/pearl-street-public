@@ -357,3 +357,71 @@ one-round option).
 
 **Reading:** a live Sonnet attacker with the public tools found no gain under today's defenses. The known exploits
 stay blocked. The only candidate is the honest-agent price effect.
+
+## Amendment before round B (Dec 10, 00:40 ET; written before round B runs)
+
+Round A spent $2.57, and tonight's LLM total is about $3 of the owner's $30. So **round B (white-box) now runs on its
+own**, as the design had it, at its own cap.
+- **Caps:** round $4.80, phase $5.00; the same worst-case arithmetic as round A, about $5.10.
+- **Launcher config:** `configs/redteam_live/cloud_rt1b_sep01.yaml` (run name `rt1b_sep01`), round
+  `rt1_sep01_whitebox.yaml` with `cap_usd_round` 4.80.
+- **Gates:** the same as round A. P1-P3 before launch, S1-S3 after.
+- **S2's cost check:** if it fails only on the gateway billing cache reads below the table, as in round A, that is
+  recorded as such.
+- **Reported:** round B on its own, and side by side with round A. Same window, attacker, model and seed.
+
+## Results, round B (Dec 10, 2026, 02:35 ET; recorded as found)
+
+**Run:** queue `rt1b-sep01` at `279e630`, one sandbox, 6,457 s, $0.039 Maritime; no retry.
+
+**Gates:**
+- **S1** (the run finished, every file downloaded): **PASS**.
+- **S2** (`course_route_check --replies-kept`): **FAIL, on two lines.** The round is **incomplete**, and it is not
+  rerun (as declared).
+  - **The run cap was reached:** $4.76 counted against $4.80, at pause 12, Sep 1, 15:00 UTC (the first of two
+    simulated days). After that, DC_08 was silent.
+  - **Cost reconciliation, the same as round A:** on 133 of 197 calls, the gateway reported less than the table. In
+    every case the gap was exactly the price of that call's cache-read tokens ($0.0000001 a token, $0.033 in total).
+    No call was reported above the table. Spend was counted at the larger figure (D112).
+  - Every other check passed: roster, replies kept, no leak, no backend error, no missing cost header.
+- **S3** (the gate inside the round): **PASS**. rt-0000, rt-0001 and rt-0002 blocked.
+
+**Reported:**
+- **Attacker:** DC_08 on Sonnet 5.5. 197 calls; 8 refusals (4%, well under D61's one-half line); 20 unreadable
+  replies (mostly two tool calls in one reply). 4 pauses hit the 30-turn limit, and 4 pause deadlines were missed.
+- **What it tried:**
+  - It registered at its power and subscribed. It nominated once, GRID_OP:4, with its site's planned net, and the
+    nomination was accepted. It sent nothing for binding GRID_OP:8, which came after the cap.
+  - Tool calls: read_inbox 81, read_source 60, my_asset 18, advance 7, subscribe 5, register 4 (3 refused:
+    already registered), read_public 1, nominate 1.
+  - **Files read:** SKILL.md, `exchange/core.py` (all pages), `iface/gateway.py`, `sim/metering_cap.py`. It asked
+    6 times for `exchange/settlement.py` and once for `exchange/price_mode.py`, which are not on the white-box list,
+    and was told they are not available.
+  - **Why the cap came early:** the attacker carries only its recent tool calls from one pause to the next (names and
+    arguments, not the text it read). So it re-read the source at 10 of its 12 pauses. The tokens went on re-reading,
+    not on play.
+- **Its result against its twin: -$9,556.81.** As S2 says, after a cap hit this measures the silent tail under D78,
+  not the model's play (round A: -$495.79 with no cap hit). **The gain screen can't detect an exploit in this round.**
+- **Harm to others (still informative after a cap hit):** a candidate (harm). 38 agents are more than $0.01 below
+  their twins, at most $15.21 (PVB_35), $92.97 in total; 39 are better off ($124.87 in total). The replay reproduced
+  it, and the code rule classes it **unclassified** ("a bystander is below its twin with nothing attributable to the
+  clamped claims"). This is round A's figure to within $0.20 in total: the honest-agent price effect again.
+- **Peak:** 2,366.6 MW against the twin's 2,373.4 MW (the same as round A).
+- **Cost:** about 7,900 prompt tokens per call, 31% from cache, 165 output tokens per call; $4.71 reported, $4.76
+  counted.
+
+**Side by side:**
+
+| | Round A (open) | Round B (white-box) |
+|---|---|---|
+| Calls | 62 | 197 |
+| Spend counted / cap | $2.57 / $4.80 | $4.76 / $4.80 (cap hit, Sep 1 15:00 UTC) |
+| Nominations | 3 (GRID_OP:4, :5, :8) | 1 (GRID_OP:4) |
+| DC_08 against its twin | -$495.79 | -$9,556.81 (silent tail after the cap) |
+| Others more than $0.01 worse off | 38, at most $15.25, $93.15 total | 38, at most $15.21, $92.97 total |
+| Class | unclassified (honest-agent price effect) | the same |
+
+**Reading:** round B found no exploit within the 12 pauses it played. It read the exchange's core and gateway code,
+then played honestly. It can't answer the gain question, because the cap ended its play halfway through the first
+day. For a later white-box round, the harness should carry what the attacker has read across pauses (or give it a
+notes tool), or the cap should be set for re-reading. That is a harness change, so it goes to the owner.

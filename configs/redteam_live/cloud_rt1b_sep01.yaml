@@ -1,0 +1,22 @@
+# Launcher config for red-team round 1 (python -m bench.cloud_queue ... --llm --phase-cap-usd 5.0 --module redteam.launch).
+# data_dir, start, end, slice_tz and m0_dir are for the launcher's checks; llm_route and llm_cap_usd_run tell the
+# launcher this run calls the course's LLM gateway (D112) and reserve its whole cap against the phase cap (D94).
+# llm_cap_usd_run = cap_usd_phase = $5.00: round B (white-box) only, run on its own Dec 10, cap $4.80, plus $0.20 for
+# one call's tokens above its pre-call estimate.
+run_name: rt1b_sep01
+data_dir: ../data
+start: 2023-09-01
+end: 2023-09-02
+slice_tz: America/Chicago
+m0_dir: runs/m0_sep01
+compare_to: none
+seed: 1
+llm_route: course
+llm_cap_usd_run: 5.0
+phase:
+  name: rt1b_sep01
+  cap_usd_phase: 5.0
+  catalog_dir: attacks/catalog          # the regression gate replays rt-0000 to rt-0002 first (no model calls)
+  write_catalog: false                  # a confirmed find goes beside the round, never into attacks/catalog
+  rounds:
+    - configs/redteam_live/rt1_sep01_whitebox.yaml
