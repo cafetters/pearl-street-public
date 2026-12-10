@@ -81,7 +81,7 @@ PRICE_NEEDS_YOU = ("The exchange can only form a zone peak price from a complete
                    "your intended battery kW); you can re-nominate in later price rounds before the deadline.")
 from iface.gateway import SCHEMAS, Gateway, ClientSession, power_warnings  # noqa: F401 (HW9 tests)
 
-SETTLE_TYPES = ("peak_settle", "imbalance", "settle", "guarantee_accrual", "delivery_record")
+SETTLE_TYPES = ("peak_settle", "imbalance", "settle", "guarantee_accrual", "delivery_record", "peak_statement")
 
 
 def now_utc() -> str:

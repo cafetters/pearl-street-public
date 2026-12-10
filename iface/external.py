@@ -28,7 +28,7 @@ import numpy as np
 from agents.tool_iface import ToolInterface
 from exchange import messages as M
 
-PAUSE_TYPES = {"call_nominations", "reject", "imbalance", "peak_settle"}
+PAUSE_TYPES = {"call_nominations", "reject", "imbalance", "peak_settle", "peak_statement"}
 _SESSION: "Session | None" = None
 
 

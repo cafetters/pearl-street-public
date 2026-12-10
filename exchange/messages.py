@@ -49,6 +49,10 @@ REQUIRED = {
     "peak_price": ("zone", "call_id", "window", "price_usd_mwh", "rho", "shift_kw", "round", "final"),
     "reference_net": ("asset_id", "window", "net_kw"),
     "peak_settle": ("window", "steps", "charge_usd", "refund_usd", "net_usd"),
+    # D114 (proposed, owner Dec 10; under settlement_schedule): a provisional statement for one period, sent on the
+    # published schedule only to an agent with priced steps in it; the closing peak_settle stays the settlement
+    "peak_statement": ("period", "statement_no", "steps", "charge_usd", "refund_usd", "net_usd", "provisional",
+                       "closing", "next_statement_utc"),
     # D56: rule 1p's refund reference for one binding call (metering service only)
     "selfish_reference": ("asset_id", "call_id", "window", "net_kw"),
     # Q-N10 (owner, Nov 19; under nomination_power_check): the battery-idle site net for one call (metering only)
@@ -80,7 +84,7 @@ REQUIRED = {
 EXCHANGE_TYPES = {"award", "suspend", "settle", "reject", "nomination_aggregate", "imbalance", "clearing_report",
                   "rebound", "need_cleared", "gate_prices", "cap_rebase", "zone_room", "peak_price",
                   "peak_settle", "guarantee_accrual", "delivery_record", "zone_rows", "zone_price", "zone_settle",
-                  "nomination_trimmed"}
+                  "nomination_trimmed", "peak_statement"}
 
 REJECT_CODES = ("outside_mandate", "over_demonstrated_limit", "already_sold", "after_gate_closure",
                 "not_registered", "unauthorized_sender", "bad_message",

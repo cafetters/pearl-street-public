@@ -625,6 +625,8 @@ def run_variant(cfg, s: Slice, part, out_dir: Path, headroom_mw=None, rounds=Non
         proven_capacity=cfg.get("proven_capacity"),                   # owner, Nov 19 (Leaning; off unless set)
         quiet_counts=bool(cfg.get("quiet_counts", False)),            # D110 (on by default since Nov 24, above)
         **({"settle_from_utc": window_start_utc} if window_start_utc is not None else {}),   # warm-up (off)
+        **({"settlement_schedule": cfg["settlement_schedule"]}                  # D114 (proposed): only when set
+           if cfg.get("settlement_schedule") is not None else {}),
         **({"guarantee": True, "guarantee_wear_usd_mwh": float(cfg["wear_usd_mwh"])}
            if headroom_mw is not None and cfg.get("d62_guarantee") else {}),
         **({"grid_zones": grid_zones, "zone_alpha_scale": float(cfg.get("zone_alpha_scale", 1.0))}
@@ -1328,7 +1330,28 @@ def price_summary(cfg, r, log) -> dict:
                             "agent_steps_by_path": r.get("settle_paths")}
                            if cfg.get("settlement_rule") == "max_first_call" else {})},
             "charges_usd": charges, "refunds_usd": refunds, "operator_net_payout_usd": refunds - charges,
+            **({"statements": statement_check(log)} if cfg.get("settlement_schedule") is not None else {}),
             "log": rows}
+
+
+def statement_check(log) -> dict:
+    """D114: per agent, its provisional peak statements against its closing peak_settle (net). Expected equal without
+    D81's voids. Agents with a closing settlement and no statement are listed by count (no priced step they held, or
+    only steps of the closing statement's days if they got none)."""
+    stated: dict = {}
+    n_msgs = 0
+    for m in log:
+        if m["msg_type"] == "peak_statement":
+            stated[m["to"]] = stated.get(m["to"], 0.0) + m["payload"]["net_usd"]
+            n_msgs += 1
+    final = {m["to"]: m["payload"]["net_usd"] for m in log if m["msg_type"] == "peak_settle"}
+    diffs = {a: stated.get(a, 0.0) - v for a, v in final.items()}
+    worst = max(diffs, key=lambda a: abs(diffs[a]), default=None)
+    return {"messages": n_msgs, "agents_with_statements": len(stated),
+            "agents_settled_without_statement": sum(1 for a in final if a not in stated),
+            "agents_with_statement_but_no_settlement": sorted(set(stated) - set(final)),
+            "max_abs_diff_usd": abs(diffs[worst]) if worst else 0.0, "worst_agent": worst,
+            "max_rel_diff": max((abs(d) / max(1.0, abs(final[a])) for a, d in diffs.items()), default=0.0)}
 
 
 def m2a_metrics(cfg, s, part, r, sf, log, net, in_window, ids, clock, credits, charges, reb, peak=None) -> dict:

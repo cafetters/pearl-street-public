@@ -72,6 +72,38 @@ SETTLE_PATHS = ("max_rule", "max_rule_after_d77_drop", "today_via_d77", "today_p
                 "of_which_settling_price_zero")
 
 
+def _statement_schedule(value, price_mode: bool) -> dict | None:
+    """D114 (proposed, owner Dec 10): the settlement statement schedule. None or {mode: end_of_run}: today's single
+    closing settlement, nothing else (returns None). {mode: daily, lag_days: L >= 1, hour_local: H}: a provisional
+    statement for each local day D on day D + L at H local, only to agents with priced steps that day.
+    {mode: monthly, day_of_month: M (1 to 28), hour_local: H}: a statement for each local calendar month on day M of
+    the next month at H local (owner, Dec 10: "the 2nd day of the month to settle for the previous month")."""
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise ValueError("settlement_schedule must be a mapping")
+    mode = value.get("mode", "end_of_run")
+    if mode == "end_of_run":
+        extra = sorted(set(value) - {"mode"})
+        if extra:
+            raise ValueError(f"settlement_schedule end_of_run takes no other keys, not {extra}")
+        return None
+    if mode not in ("daily", "monthly"):
+        raise ValueError(f"settlement_schedule mode must be 'end_of_run', 'daily' or 'monthly', not {mode!r}")
+    first = "lag_days" if mode == "daily" else "day_of_month"
+    unknown = sorted(set(value) - {"mode", first, "hour_local"})
+    if unknown:
+        raise ValueError(f"settlement_schedule {mode}: unknown keys {unknown}")
+    lo1, hi1, d1 = (1, 31, 1) if mode == "daily" else (1, 28, 2)
+    n1, hour = value.get(first, d1), value.get("hour_local", 6)
+    for name, v, lo, hi in ((first, n1, lo1, hi1), ("hour_local", hour, 0, 23)):
+        if not isinstance(v, int) or isinstance(v, bool) or not lo <= v <= hi:
+            raise ValueError(f"settlement_schedule {name} must be an integer {lo} to {hi}, not {v!r}")
+    if not price_mode:
+        raise ValueError(f"settlement_schedule {mode} needs price_mode (it states the peak price settlement)")
+    return {"mode": mode, first: n1, "hour_local": hour}
+
+
 def _power_mode(value) -> str:
     """Q-N10 / D107: nomination_power_check's value as "off", "refuse" or "trim". True keeps its old meaning
     (refuse); YAML reads a bare off as False."""
@@ -103,7 +135,7 @@ class Exchange:
                  grid_zones: list | None = None, zone_alpha_scale: float = 1.0, zone_tol_excess_kw: float = 1.0,
                  zone_adapt_tau: float = 0.0, register_power_check: bool = False,
                  nomination_power_check: bool | str | None = False, proven_capacity: dict | None = None,
-                 quiet_counts: bool = False):
+                 quiet_counts: bool = False, settlement_schedule: dict | None = None):
         """require_nominations: offers clear only for agents whose nominations cover the need's window (D32).
         scarcity_usd_mwh: the zone's scarcity price for imbalance; None turns imbalance off (M1).
         M2a (D34, D37), all off by default: prep_clearing (an offer clears only if its declared preparation keeps
@@ -361,6 +393,13 @@ class Exchange:
         self.settlement_reference = settlement_reference
         self.call_reference: dict[str, dict[str, dict[str, float]]] = {}   # call_id -> asset_id -> t_utc -> kW (D56)
         self.peak_done = False
+        # D114 (proposed, owner Dec 10): provisional statements on a published schedule; None = the closing one only
+        self.statement_cfg = _statement_schedule(settlement_schedule, price_mode)
+        self.stated_days: set[str] = set()
+        self.statement_no: dict[str, int] = {}
+        self._step_day: dict[str, str] = {}
+        if self.statement_cfg is not None:
+            self.config["settlement_schedule"] = dict(self.statement_cfg)
         self.gate_winners: dict[str, set] = {}             # gate_utc -> agents with an award from that gate
         self.gate_session: list[tuple[str, str, float | None]] = []   # (gate_utc, need_id, price) not yet published
         self.prep_clearing, self.no_rebound, self.daily_energy = prep_clearing, no_rebound, daily_energy
@@ -1234,6 +1273,8 @@ class Exchange:
                                      "imbalance_done": False}
         subs = self.subs[p["zone"]]
         rules = {"imbalance_usd_mwh": self.scarcity_usd_mwh, "band_pct": self.band_pct, "band_min_kw": self.band_min_kw}
+        if self.statement_cfg is not None:              # D114: the published schedule, only when one is set
+            rules["settlement_schedule"] = {**self.statement_cfg, "tz": str(self.tz)}
         payload = {**p, "call_id": msg["msg_id"], **rules}
         return [self._msg("call_nominations", list(subs), msg["t_utc"], payload)] if subs else []
 
@@ -1586,6 +1627,8 @@ class Exchange:
                         self._proven_update(call, now)
             if reb or (self.no_rebound and final and not self.rebound_done):
                 out += self._rebound(now, reb)
+        if self.statement_cfg is not None and self.price_mode and not self.peak_done:
+            out += self._statements(now, final)          # D114: before D81's voids, as the earlier statements were
         if self.declared_reference and final and not self.void_done:
             self._void_declarations()                    # D81: before either settlement rule reads the references
         if self.price_mode and final and not self.peak_done:
@@ -2055,14 +2098,86 @@ class Exchange:
                 for t in call["_steps"]:
                     self.settle_chain.setdefault(t, []).append(call["call_id"])
 
-    def _peak_settle(self, now):
+    def _period_key(self, t: str) -> str:
+        """D114: the statement period of step t: its local date (daily) or the first day of its local month."""
+        d = self._local_date(t)
+        return d if self.statement_cfg["mode"] == "daily" else d[:8] + "01"
+
+    def _next_period(self, key: str) -> str:
+        d = datetime.fromisoformat(key)
+        if self.statement_cfg["mode"] == "daily":
+            return (d + timedelta(days=1)).date().isoformat()
+        return (d.replace(year=d.year + 1, month=1) if d.month == 12 else d.replace(month=d.month + 1)).date().isoformat()
+
+    def _statement_due_utc(self, key: str) -> str:
+        """D114: when period `key`'s statement is due (UTC), at hour_local local wall time: lag_days after the day
+        (daily) or on day_of_month of the next month (monthly)."""
+        cfg = self.statement_cfg
+        if cfg["mode"] == "daily":
+            d = datetime.fromisoformat(key) + timedelta(days=cfg["lag_days"], hours=cfg["hour_local"])
+        else:
+            d = datetime.fromisoformat(self._next_period(key)) + timedelta(days=cfg["day_of_month"] - 1,
+                                                                           hours=cfg["hour_local"])
+        return fmt_t(d.replace(tzinfo=self.tz).astimezone(timezone.utc))
+
+    def _local_midnight_utc(self, local_day: str) -> str:
+        return fmt_t(datetime.fromisoformat(local_day).replace(tzinfo=self.tz).astimezone(timezone.utc))
+
+    def _statements(self, now, final) -> list:
+        """D114: provisional peak statements. A local day's statement goes out at the first tick at or after its due
+        time, to each agent that held a priced step that day, with the closing settlement's arithmetic on that day's
+        steps (the day has ended and its prices are settled: a binding call prices only steps after its deadline).
+        At the closing tick the days not yet due are stated together in one closing statement, so an agent's
+        statements add up to its closing peak_settle unless something known only at the close (D81's voids) changes
+        it. The closing peak_settle stays the run's settlement."""
+        if self.settlement_rule == "max_first_call":
+            priced = [t for t, cids in self.settle_chain.items() if any(self.call_price[c][t] > 1e-9 for c in cids)]
+        else:
+            priced = [t for t, (p, _) in self.peak_settled.items() if p > 1e-9]
+        pending: dict[str, set] = {}
+        for t in priced:
+            d = self._step_day.get(t)
+            if d is None:
+                d = self._step_day[t] = self._period_key(t)
+            if d not in self.stated_days:
+                pending.setdefault(d, set()).add(t)
+        out, tail = [], []
+        for d in sorted(pending):
+            if self._statement_due_utc(d) <= now:
+                out += self._statement_msgs([d], pending[d], now, closing=False)
+                self.stated_days.add(d)
+            elif final:
+                tail.append(d)
+        if tail:
+            out += self._statement_msgs(tail, set().union(*(pending[d] for d in tail)), now, closing=True)
+            self.stated_days.update(tail)
+        return out
+
+    def _statement_msgs(self, days, steps, now, closing) -> list:
+        settle = self._peak_settle_max if self.settlement_rule == "max_first_call" else self._peak_settle
+        rows = settle(now, steps=steps)
+        nxt_day = self._next_period(days[-1])
+        period = {"start_utc": self._local_midnight_utc(days[0]), "end_utc": self._local_midnight_utc(nxt_day)}
+        out = []
+        for aid, n, charge, refund in rows:
+            k = self.statement_no[aid] = self.statement_no.get(aid, 0) + 1
+            out.append(self._msg("peak_statement", aid, now, {
+                "period": period, "statement_no": k, "steps": n, "charge_usd": charge, "refund_usd": refund,
+                "net_usd": refund - charge, "provisional": True, "closing": closing,
+                "next_statement_utc": None if closing else self._statement_due_utc(nxt_day)}))
+        return out
+
+    def _peak_settle(self, now, steps=None):
         """Closing tick: per agent, the settled price on metered site net load at priced steps, refunded on its
         reference. Load = -site net; a missing reading or reference counts as 0, as for imbalance. With
         settlement_reference selfish_1p (D56) the reference at each step is the settling call's selfish_reference,
         and a missing one raises: settlement fails closed."""
-        self.peak_done = True
-        priced = {t: p for t, (p, _) in self.peak_settled.items() if p > 1e-9 and _from_ok(self, t)}
-        by_call = {t: cid for t, (p, cid) in self.peak_settled.items() if p > 1e-9 and _from_ok(self, t)}
+        if steps is None:                    # the closing settlement; with `steps`: D114 statement amounts only
+            self.peak_done = True
+        priced = {t: p for t, (p, _) in self.peak_settled.items()
+                  if p > 1e-9 and _from_ok(self, t) and (steps is None or t in steps)}
+        by_call = {t: cid for t, (p, cid) in self.peak_settled.items()
+                   if p > 1e-9 and _from_ok(self, t) and (steps is None or t in steps)}
         if not priced:
             return []
         h = self.step_h / 1000.0
@@ -2097,19 +2212,26 @@ class Exchange:
                 metered = {t: v - unsettled.get(t, 0.0) for t, v in metered.items()}
             charge = sum(p * -metered.get(t, 0.0) * h for t, p in mine.items())
             refund = sum(p * -ref.get(t, 0.0) * h for t, p in mine.items())
+            if steps is not None:
+                if mine:
+                    out.append((aid, len(mine), charge, refund))
+                continue
             out.append(self._msg("peak_settle", aid, now, {"window": window, "steps": len(mine),
                                                            "charge_usd": charge, "refund_usd": refund,
                                                            "net_usd": refund - charge}))
         return out
 
-    def _peak_settle_max(self, now):
+    def _peak_settle_max(self, now, steps=None):
         """Closing tick under settlement_rule max_first_call (D76's max rule; see __init__). Settles every step that any
         binding call priced (settled price above 1e-9), over each agent's tenure. A missing reference fails closed,
         except D77's (an asset with no holder at that call's gate), which drops the call from the asset's chain."""
-        self.peak_done = True
+        if steps is None:                    # the closing settlement; with `steps`: D114 statement amounts only
+            self.peak_done = True
+        paths = self.settle_paths if steps is None else dict.fromkeys(SETTLE_PATHS, 0)   # counted once, at the close
         chain = self.settle_chain
         priced = sorted(t for t, cids in chain.items()
-                        if _from_ok(self, t) and any(self.call_price[c][t] > 1e-9 for c in cids))
+                        if _from_ok(self, t) and any(self.call_price[c][t] > 1e-9 for c in cids)
+                        and (steps is None or t in steps))
         if not priced:
             return []
         h = self.step_h / 1000.0
@@ -2156,10 +2278,10 @@ class Exchange:
                     net += p_k * (m_t - q_k) * h
                     charge += p_k * -m_t * h
                     n += 1
-                    self.settle_paths["today_partly_excused"] += 1
+                    paths["today_partly_excused"] += 1
                     continue
                 if not calls or calls[-1][0] != cids[-1]:
-                    self.settle_paths["not_settled_d77"] += 1
+                    paths["not_settled_d77"] += 1
                     continue                                     # the settling call is excused (D77): not settled
                 noms = [self.call_nom.get(c, {}).get(aid, {}).get(t) for c, _ in calls]
                 terms, rels, prev = [], [], None
@@ -2200,9 +2322,13 @@ class Exchange:
                     path = "max_rule"
                 else:
                     path = "today_via_d77" if len(calls) == 1 else "max_rule_after_d77_drop"
-                self.settle_paths[path] += 1
+                paths[path] += 1
                 if p_k <= 1e-9:
-                    self.settle_paths["of_which_settling_price_zero"] += 1
+                    paths["of_which_settling_price_zero"] += 1
+            if steps is not None:
+                if n:
+                    out.append((aid, n, charge, net + charge))
+                continue
             out.append(self._msg("peak_settle", aid, now, {"window": window, "steps": n, "charge_usd": charge,
                                                            "refund_usd": net + charge, "net_usd": net}))
         return out
