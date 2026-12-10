@@ -1,6 +1,6 @@
 # flex-exchange
 
-Snapshot of a private development repo at 72375f2bc7d74de6e76f396b7e81109d2aa896de. Published for MIT AI Studio Fall 2026 HW8 review. License TBD.
+Snapshot of a private development repo at 5eb29f7d1e5207c7406814d5ca0df5f523b6da8d. Published for MIT AI Studio Fall 2026 HW8 review. License TBD.
 
 docs/PLAN.md and some internal notes are referenced in comments but kept in the private repo.
 
