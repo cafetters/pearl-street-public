@@ -26,12 +26,16 @@ def with_mode_defaults(cfg: dict, fl: dict) -> dict:
     D109 (owner, Nov 23): D78's `silent_reference` is on by default in price mode with settlement_reference
     selfish_1p, the only setting D78 accepts. A config can still set it false.
     D110 (owner, Nov 23; default on Nov 24 after its parity, configs/parity_d110): `quiet_counts` is on by default in
-    every mode. A config can still set it false."""
+    every mode. A config can still set it false.
+    D107 (owner, Dec 10): `nomination_power_check` is "trim" by default in every mode (parity, configs/parity_d107:
+    flag off identical, trim on with no trims identical apart from the idle-reference lines). A config can still set
+    it false (off) or true/refuse."""
     out = dict(cfg)
     if ("silent_reference" not in out and fl.get("price_mode")
             and out.get("settlement_reference") == "selfish_1p"):
         out["silent_reference"] = True
     out.setdefault("quiet_counts", True)
+    out.setdefault("nomination_power_check", "trim")
     return out
 
 

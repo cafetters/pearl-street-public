@@ -621,7 +621,7 @@ def run_variant(cfg, s: Slice, part, out_dir: Path, headroom_mw=None, rounds=Non
         silent_reference=bool(cfg.get("silent_reference", False)),    # D78/D79 (D109: on by default in 1p, above)
         declared_reference=bool(cfg.get("declared_reference", False)),  # D80/D81 (off by default; one flag)
         register_power_check=bool(cfg.get("register_power_check", True)),    # M5, D-a: on by default
-        nomination_power_check=cfg.get("nomination_power_check", False),  # Q-N10 refuse / D107 trim (off by default)
+        nomination_power_check=cfg.get("nomination_power_check", False),  # Q-N10 refuse / D107 trim (trim by default since Dec 10, above)
         proven_capacity=cfg.get("proven_capacity"),                   # owner, Nov 19 (Leaning; off unless set)
         quiet_counts=bool(cfg.get("quiet_counts", False)),            # D110 (on by default since Nov 24, above)
         **({"settle_from_utc": window_start_utc} if window_start_utc is not None else {}),   # warm-up (off)

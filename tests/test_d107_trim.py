@@ -243,3 +243,11 @@ def test_a_trim_trace_replays_and_quiet_check_passes(tmp_path):
     lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
     path.write_text("".join(x for x in lines if '"nomination_trimmed"' not in x), encoding="utf-8")
     assert QC.check(tmp_path / "trim_replay")["verdict"] == "FAIL"
+
+
+def test_trim_is_the_run_default_since_dec10_and_a_config_can_turn_it_off():
+    from sim.metering_cap import with_mode_defaults
+    assert with_mode_defaults({}, {"price_mode": True})["nomination_power_check"] == "trim"
+    assert with_mode_defaults({}, {"price_mode": False})["nomination_power_check"] == "trim"
+    assert with_mode_defaults({"nomination_power_check": False}, {"price_mode": True})["nomination_power_check"] is False
+    assert with_mode_defaults({"nomination_power_check": True}, {})["nomination_power_check"] is True
