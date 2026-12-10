@@ -44,7 +44,8 @@ def test_two_rounds_find_confirm_catalog_and_regress(tmp_path):
     assert phase.reserved == {} and phase.spent == pytest.approx(r1["spend"]["spent_usd"])
 
     rc2 = {**rc, "name": "e2e_prod", "gateway_limits": {}, "cache": {"mode": "off"},
-           "flags": {"register_power_check": True, "reference_power_cap": True, "silent_reference": True}}
+           "flags": {"register_power_check": True, "reference_power_cap": True, "silent_reference": True,
+                     "reference_notice": False}}   # pinned off (Dec 10 default on adds notice pauses; 30 = one turn cap)
     r2 = run_round(rc2, tmp_path / "r2", lambda a, d: FakeAttacker("refuser"), phase=phase, catalog_dir=cat,
                    write_catalog=False)
     (g,) = r2["regression_gate"]

@@ -163,7 +163,7 @@ def measures(point_dir: Path, row: dict) -> dict:
 def main(root: Path) -> int:
     out = {}
     for base in PAIRS:
-        for name in (base, base + "_sc3"):
+        for name in (base, base + "_sc3", base + "_sc3p"):     # today, as_discharge, proven_only (option 3)
             run = root / f"pn_{name}"
             f = run / "summary.json"
             if not f.is_file():

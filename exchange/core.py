@@ -135,7 +135,8 @@ class Exchange:
                  grid_zones: list | None = None, zone_alpha_scale: float = 1.0, zone_tol_excess_kw: float = 1.0,
                  zone_adapt_tau: float = 0.0, register_power_check: bool = False,
                  nomination_power_check: bool | str | None = False, proven_capacity: dict | None = None,
-                 quiet_counts: bool = False, settlement_schedule: dict | None = None):
+                 quiet_counts: bool = False, settlement_schedule: dict | None = None,
+                 reference_notice: bool = False):
         """require_nominations: offers clear only for agents whose nominations cover the need's window (D32).
         scarcity_usd_mwh: the zone's scarcity price for imbalance; None turns imbalance off (M1).
         M2a (D34, D37), all off by default: prep_clearing (an offer clears only if its declared preparation keeps
@@ -283,6 +284,16 @@ class Exchange:
                 raise ValueError("silent_reference (D78) needs price_mode and settlement_reference selfish_1p")
             self.config["silent_reference"] = True
         self.silent_reference = bool(silent_reference)
+        # Reference notice (owner, Dec 10, D78 kept; off by default; docs/plans/reference_notice_plan.md): each accepted
+        # 1p reference is forwarded as reference_notice to the asset's holder only, before the call's first price
+        # round, so an agent sees what a step with no accepted nomination counts as. Its own msg-id sequence
+        # (ex:rn<n>), so every other exchange message keeps its id. Needs rule 1p (no references otherwise), not D78
+        if reference_notice:
+            if settlement_reference != "selfish_1p":
+                raise ValueError("reference_notice needs settlement_reference selfish_1p")
+            self.config["reference_notice"] = True
+        self.reference_notice = bool(reference_notice)
+        self._n_rn = 0
         # D110 (owner, Nov 23; off until its parity passes): wherever the exchange sums agents' nominations (price
         # loop, binding aggregate, D50 zone room, D47 cap rebase, arm A prep clearing), a registered, active agent
         # with no nomination for a step counts at, in order: its 1p reference for the call; else its battery-idle
@@ -1054,7 +1065,26 @@ class Exchange:
         elif "declarations_void" in p:
             raise Reject("bad_message", "declarations_void is used only with declared_reference")
         self.call_reference.setdefault(p["call_id"], {})[p["asset_id"]] = dict(zip(call["_steps"], map(float, kw)))
-        return []
+        return self._reference_notice(msg, call, p["asset_id"])
+
+    def _reference_notice(self, msg, call, asset) -> list:
+        """reference_notice (off by default): the accepted reference, as stored, to the asset's holder only (a single
+        id, never a list), if that agent is registered and active. imbalance_base: a binding call under D78, where a
+        step no accepted nomination covers is held to this reference; otherwise it only stands in for the agent's load
+        in the call's price rounds (D79) or is the refund basis (D78 off). Under declared_reference the void rule may
+        later re-read the refund reference (D81); the imbalance base is fixed at the binding aggregate."""
+        if not self.reference_notice:
+            return []
+        aid = self.asset_owner.get(asset)
+        if aid is None or aid not in self.agents or aid in self.inactive:
+            return []
+        ref = self.call_reference[call["call_id"]][asset]
+        self._n_rn += 1
+        binding = bool(call["binding"])
+        return [M.make("reference_notice", "exchange", aid, msg["t_utc"], {
+            "asset_id": asset, "call_id": call["call_id"], "window": dict(call["window"]),
+            "net_kw": [ref[t] for t in call["_steps"]], "binding": binding,
+            "imbalance_base": binding and self.silent_reference}, f"ex:rn{self._n_rn}", self.run_id)]
 
     def _in_force(self, asset: str, as_of: str) -> tuple[dict, set]:
         """The asset's accepted declarations (local date -> latest filing) and forced-outage steps in force at as_of:

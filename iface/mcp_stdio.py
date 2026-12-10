@@ -49,21 +49,26 @@ DESCR = {
                 "sent. Instead of kw (zone and window are then optional) you may give fill, and the interface builds "
                 "kw from your own data: battery_idle (your battery_idle_site_net_kw for the window: the battery does "
                 "nothing), latest (your latest delivered, not rejected nomination at each step, from any call; "
-                "refused if a step has none) or latest_else_battery_idle.",
+                "refused if a step has none), latest_else_battery_idle, or reference (the acting-alone reference the "
+                "exchange sent you for this call in reference_notice; refused if none arrived).",
     "declare_availability": "Send `declare_availability` for one local date (YYYY-MM-DD): power_kw, reserve_kwh, "
                             "planned_outage. Optional; queued until advance.",
     "declare_outage": "Send `declare_outage` for a forced outage window {start_utc, end_utc}. Optional; queued "
                       "until advance.",
     "read_inbox": "Messages the exchange sent you since your last read_inbox (verbatim JSON envelopes: msg_type, "
-                  "t_utc, payload). Includes call_nominations, peak_price rounds, rejects, imbalance, peak_settle.",
+                  "t_utc, payload). Includes call_nominations, peak_price rounds, rejects, imbalance, peak_settle, "
+                  "and (in runs that send it) reference_notice: your acting-alone reference for a call, before its "
+                  "deadline.",
     "read_public": "Day-ahead energy prices published so far ($/MWh per 15-minute step, UTC).",
     "advance": "Resume the simulation until the next pause (a new call, a reject, the first and final price round "
-               "of a call, a settlement) or the end of the run. Waits at most 60 s; if it returns status "
-               "'running', call it again. Returns status, the simulated time and why it paused.",
+               "of a call, your acting-alone reference for a call arriving, a settlement) or the end of the run. "
+               "Waits at most 60 s; if it returns status 'running', call it again. Returns status, the simulated "
+               "time and why it paused, and while a call with a reference is open, your_reference_for_open_calls.",
     "get_settlement": "Your settlement from the exchange: its peak_settle (refund on your acting-alone reference "
-                      "minus charge on your metered net load, at the settled peak price), imbalance charges, and "
-                      "after the run ends the metering service's acting-alone reference per binding call and your "
-                      "metered site net per step. Verbatim; nothing is computed by the interface.",
+                      "minus charge on your metered net load, at the settled peak price), imbalance charges, any "
+                      "reference_notice received, and after the run ends the metering service's acting-alone "
+                      "reference per call and your metered site net per step. Verbatim; nothing is computed by the "
+                      "interface.",
 }
 EXTRA_TOOLS = {
     "my_asset": {"type": "object", "properties": {}, "additionalProperties": False},
@@ -80,6 +85,7 @@ PRICE_NEEDS_YOU = ("The exchange can only form a zone peak price from a complete
                    "planned site net for each open call (your best plan, for example battery_idle_site_net_kw plus "
                    "your intended battery kW); you can re-nominate in later price rounds before the deadline.")
 from iface.gateway import SCHEMAS, Gateway, ClientSession, power_warnings  # noqa: F401 (HW9 tests)
+from iface.external import REFERENCE_NOTE  # noqa: E402
 
 SETTLE_TYPES = ("peak_settle", "imbalance", "settle", "guarantee_accrual", "delivery_record", "peak_statement")
 
@@ -164,6 +170,10 @@ class Server:
                 if missing:
                     out["open_calls_you_have_not_nominated"] = missing
                     out["attention"] = PRICE_NEEDS_YOU
+                refs = s.agent.references_for_open_calls()
+                if refs:          # reference notice (Dec 10): only in runs that send references
+                    out["your_reference_for_open_calls"] = refs
+                    out["reference_note"] = REFERENCE_NOTE
         missed = [x for x in self.gateway.log if x.get("code") == "pause_deadline_missed"]
         if missed:
             out["pauses_missed"] = len(missed)
@@ -215,6 +225,9 @@ class Server:
         ext = self.session.agent
         out = {"ok": True, "run_status": self.session.state,
                **{t: [m["payload"] for m in ext.received if m["msg_type"] == t] for t in SETTLE_TYPES}}
+        notes = [m["payload"] for m in ext.received if m["msg_type"] == "reference_notice"]
+        if notes:                 # reference notice (Dec 10): only in runs that send references
+            out["reference_notice"] = notes
         if self.session.state == "finished" and self.trace_path and self.trace_path.exists():
             refs, meter = [], []
             with open(self.trace_path, encoding="utf-8") as f:
@@ -313,7 +326,7 @@ def serve(cfg_path: str):
                 ver = (req.get("params") or {}).get("protocolVersion") or PROTOCOL
                 reply({"jsonrpc": "2.0", "id": rid, "result": {
                     "protocolVersion": ver, "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "pearl-street", "version": "0.4"},
+                    "serverInfo": {"name": "pearl-street", "version": "0.5"},
                     "instructions": "Pearl Street flexibility exchange: you operate one battery. Read SKILL.md. "
                                     "Start with my_asset, register, subscribe, advance."}})
                 if server is None:

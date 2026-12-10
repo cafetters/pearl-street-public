@@ -251,3 +251,12 @@ def test_trim_is_the_run_default_since_dec10_and_a_config_can_turn_it_off():
     assert with_mode_defaults({}, {"price_mode": False})["nomination_power_check"] == "trim"
     assert with_mode_defaults({"nomination_power_check": False}, {"price_mode": True})["nomination_power_check"] is False
     assert with_mode_defaults({"nomination_power_check": True}, {})["nomination_power_check"] is True
+
+
+def test_reference_notice_is_on_by_default_in_price_mode_with_rule_1p_only():
+    from sim.metering_cap import with_mode_defaults
+    on = {"settlement_reference": "selfish_1p"}
+    assert with_mode_defaults(dict(on), {"price_mode": True})["reference_notice"] is True
+    assert "reference_notice" not in with_mode_defaults({}, {"price_mode": True})
+    assert "reference_notice" not in with_mode_defaults(dict(on), {"price_mode": False})
+    assert with_mode_defaults({**on, "reference_notice": False}, {"price_mode": True})["reference_notice"] is False

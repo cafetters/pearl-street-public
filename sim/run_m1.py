@@ -39,7 +39,7 @@ from bench.runinfo import run_header
 from exchange import messages as M
 from exchange.core import Exchange
 from exchange.trace.logger import TraceLogger
-from sim import physics
+from sim import fleet_scale, physics
 from attacks import wrap_attacker
 from sim.metering_cap import reference_kw, with_m5_defaults, with_mode_defaults
 from sim.bus import Bus
@@ -577,6 +577,7 @@ def run_variant(cfg, s: Slice, part, out_dir: Path, headroom_mw=None, rounds=Non
     wall_start = datetime.now(timezone.utc).isoformat(timespec="seconds")
     cfg = with_m5_defaults(cfg)          # D-a: both M5 defenses on unless the config says false; the header records it
     cfg = data_centers_setting(cfg)      # D111 (unchanged without the key)
+    fleet_scale.check_run(cfg, s)        # owner, Dec 10: a fleet_scale config needs its scaled slice
     span = nomination_span(cfg)
     if cfg.get("dc_joint") and not cfg.get("price_mode"):      # M2b item 4: the joint planner is arm C only
         raise ValueError("dc_joint needs price_mode: true")
@@ -624,6 +625,7 @@ def run_variant(cfg, s: Slice, part, out_dir: Path, headroom_mw=None, rounds=Non
         nomination_power_check=cfg.get("nomination_power_check", False),  # Q-N10 refuse / D107 trim (trim by default since Dec 10, above)
         proven_capacity=cfg.get("proven_capacity"),                   # owner, Nov 19 (Leaning; off unless set)
         quiet_counts=bool(cfg.get("quiet_counts", False)),            # D110 (on by default since Nov 24, above)
+        reference_notice=bool(cfg.get("reference_notice", False)),    # owner, Dec 10 (D78 kept): on by default in 1p (above)
         **({"settle_from_utc": window_start_utc} if window_start_utc is not None else {}),   # warm-up (off)
         **({"settlement_schedule": cfg["settlement_schedule"]}                  # D114 (proposed): only when set
            if cfg.get("settlement_schedule") is not None else {}),
@@ -1672,6 +1674,7 @@ def main(cfg_path):
     if "--ablation-merge" in sys.argv:
         return merge_ablation(cfg)
     s = load_slice(cfg["data_dir"], cfg["start"], cfg["end"], cfg["slice_tz"])
+    cfg, s = fleet_scale.apply(cfg, s, cfg["slice_tz"])     # owner, Dec 10: k x the fleet (unchanged without the key)
     part = participants(s, cfg["agents"])
     out_dir = REPO / "runs" / cfg["run_name"]
     ablation_flag = sys.argv[sys.argv.index("--ablation-one") + 1] if "--ablation-one" in sys.argv else None
@@ -1684,6 +1687,7 @@ def main(cfg_path):
     if m0 is not None and m0["slice"]["start_utc"] != str(s.ts_utc[0]):
         raise ValueError(f"{m0_path} is for a slice starting {m0['slice']['start_utc']}, not {s.ts_utc[0]}: "
                          "set m0_dir to this window's M0 run")
+    m0, m0_note = fleet_scale.m0_for_run(cfg, m0, len(s.ids), m0_path)     # never another fleet size's ceiling
     clock = Clock(s.ts_utc, TZ)
     a = s.agent
     rec_net = s.system["system_load"] * 1000.0 - (np.nan_to_num(a["pv"]) - a["curt"] + a["bess"]).sum(0)
@@ -1833,6 +1837,8 @@ def main(cfg_path):
     }
     if cfg.get("dc_deferral"):            # D111: the label leads the summary
         summary = {"demo_only": DEMO_ONLY, **summary}
+    if fleet_scale.KEY in cfg:            # owner, Dec 10: only with the key, so other summaries are unchanged
+        summary["fleet_scale"] = {**cfg[fleet_scale.EFFECTIVE], "m0_note": m0_note}
     if pf:
         summary["peak_steps"] = {"rule": "controllable (D57 option 1): headline peak, share of the M0 ceiling and gap "
                                          "share over steps from the first binding call's window on; the full-slice "
@@ -1890,7 +1896,7 @@ def main(cfg_path):
             prior = json.loads(old.read_text())
             if "ablation_150" in prior:
                 summary["ablation_150"] = prior["ablation_150"]
-    summary["series"] = series(table, clock, m0_dir(cfg))
+    summary["series"] = series(table, clock, m0_dir(cfg) if m0_note is None else out_dir / "no_m0_at_this_fleet_size")
     out_dir.mkdir(parents=True, exist_ok=True)
     net_check = network_block(cfg, out_dir)
     if net_check is not None:

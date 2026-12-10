@@ -36,6 +36,10 @@ def with_mode_defaults(cfg: dict, fl: dict) -> dict:
         out["silent_reference"] = True
     out.setdefault("quiet_counts", True)
     out.setdefault("nomination_power_check", "trim")
+    # Owner, Dec 10 (D78 kept): reference_notice on by default where it applies (price mode, rule 1p), as D109
+    if ("reference_notice" not in out and fl.get("price_mode")
+            and out.get("settlement_reference") == "selfish_1p"):
+        out["reference_notice"] = True
     return out
 
 

@@ -47,6 +47,8 @@ GOOD = {
     "site_net": {"asset_id": "a", "window": WIN, "net_kw": [1.0, -2.0, 0.0, 3.0]},
     "nomination_trimmed": {"ref_msg_id": "A:1", "call_id": "c", "window": WIN, "kw": [1.0, -2.0, 0.0, 3.0],
                            "max_kw": 3.0, "steps_trimmed": 1},
+    "reference_notice": {"asset_id": "a", "call_id": "c", "window": WIN, "net_kw": [1.0, -2.0, 0.0, 3.0],
+                         "binding": True, "imbalance_base": True},
     "modeled_response": {"asset_id": "a", "call_id": "c", "window": WIN, "p_net_kw": [1.0, -2.0, 0.0, 3.0],
                          "p_discharge_kw": [1.0, 0.0, 0.0, 3.0], "p_soc_end_kwh": 5.0,
                          "q_net_kw": [0.0, -2.0, 0.0, 2.0], "q_discharge_kw": [0.0, 0.0, 0.0, 2.0],

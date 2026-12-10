@@ -155,7 +155,8 @@ def test_fill_latest_skips_rejected_and_takes_the_last_sent():
 def test_fill_arguments_are_checked():
     ext, gw, cs = world()
     r, _ = gw.call(cs, "nominate", {"call_id": "GRID_OP:2", "fill": "plan"})
-    assert r["code"] == "bad_arguments" and r["fills"] == ["battery_idle", "latest", "latest_else_battery_idle"]
+    assert r["code"] == "bad_arguments" and r["fills"] == ["battery_idle", "latest", "latest_else_battery_idle",
+                                                           "reference"]
     r, _ = gw.call(cs, "nominate", {"call_id": "GRID_OP:2", "fill": "battery_idle", "kw": [1.0] * 4})
     assert r["code"] == "bad_arguments"
     r, _ = gw.call(cs, "nominate", {"call_id": "GRID_OP:2"})          # no kw and no fill
@@ -182,5 +183,5 @@ def test_the_honest_action_schema_offers_fill_and_kw_is_optional():
     from iface.gateway import SCHEMAS
     s = SCHEMAS["nominate"]
     assert s["required"] == ["call_id"] and s["properties"]["fill"]["enum"] == [
-        "battery_idle", "latest", "latest_else_battery_idle"]
+        "battery_idle", "latest", "latest_else_battery_idle", "reference"]
     assert s["properties"]["kw"] == {"type": "array", "items": {"type": "number"}}

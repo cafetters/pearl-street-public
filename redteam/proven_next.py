@@ -123,6 +123,9 @@ def points() -> list[dict]:
     sc3 = [pt(sc, n=SYBIL_SPEED, zl=zl) for sc in ("one_big", "many_big") for zl in (False, True)]
     sc3.append(pt("sybil", n=SYBIL_SPEED, zl=False))
     out += [{**x, "skipped_charging": "as_discharge"} for x in sc3]
+    # amendment 2 (Dec 10, after the as_discharge results): the owner chose option 3, "proven_only" (skipped charging
+    # counts only for trusted capacity); the same 5 points again under it, named "_sc3p"
+    out += [{**x, "skipped_charging": "proven_only"} for x in sc3]
     return out
 
 
@@ -130,7 +133,7 @@ def name_of(p: dict) -> str:
     if not p["proven"]:
         return f"{p['scenario']}_off" + ("_twin" if p["twin"] else "")
     return (f"{p['scenario']}_n{p['calls_to_full']}_" + ("lim" if p["zone_limit"] else "nolim")
-            + ("_sc3" if p.get("skipped_charging", "today") != "today" else "")
+            + {"today": "", "as_discharge": "_sc3", "proven_only": "_sc3p"}[p.get("skipped_charging", "today")]
             + ("_twin" if p["twin"] else ""))
 
 

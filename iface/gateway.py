@@ -66,7 +66,8 @@ def _schema(props, req):
 
 _BASE = {t["name"]: t["input_schema"] for t in BASE_TOOLS}
 # Honest rerun 4 (Dec 10): `fill` asks the interface to build kw from the agent's own data instead of typing it.
-FILLS = ("battery_idle", "latest", "latest_else_battery_idle")
+# Reference notice (Dec 10): `reference` builds kw from the reference_notice the agent received for the call.
+FILLS = ("battery_idle", "latest", "latest_else_battery_idle", "reference")
 NOMINATE_SCHEMA = _schema({**_BASE["nominate"]["properties"], "fill": {"type": "string", "enum": list(FILLS)}},
                           ["call_id"])
 NOMINATE_KEYS = ("call_id", "zone", "window", "kw")
@@ -319,6 +320,8 @@ class Gateway:
                 return a, None, refuse("bad_arguments", detail="give kw or fill, not both")
             if call is not None:
                 kw, filled = ext.fill_nomination(call, fill)
+                if kw is None and fill == "reference":
+                    return a, None, self._refuse(cs, "no_reference", **filled, detail=NO_REFERENCE)
                 if kw is None:
                     return a, None, self._refuse(cs, "fill_not_covered", **filled, detail=FILL_NOT_COVERED)
                 a = {"call_id": call["call_id"], "zone": a.get("zone", call["zone"]),
@@ -500,6 +503,9 @@ PRECHECK_DETAIL = {
 FILL_NOT_COVERED = ("fill latest repeats your latest delivered, not rejected nomination for each step of the window; "
                     "steps_not_covered steps have none (a nomination queued in this pause counts only after "
                     "advance). Nothing was sent. Use fill latest_else_battery_idle or battery_idle, or send kw.")
+NO_REFERENCE = ("fill reference repeats the acting-alone reference the exchange sent you for this call "
+                "(reference_notice); none has arrived for it (the run may not send references, or not yet: it arrives "
+                "before the call's first price round). Nothing was sent. Use another fill, or send kw.")
 
 
 def window_steps(window: dict, step_h: float) -> int:

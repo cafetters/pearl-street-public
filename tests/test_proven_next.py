@@ -289,3 +289,9 @@ def test_skipped_charging_as_discharge_is_set_from_the_run_config():
     assert N.name_of({**p, "skipped_charging": "today"}) == "one_big_n5_nolim"
     sc3 = [x for x in N.points() if N.name_of(x).endswith("_sc3")]
     assert len(sc3) == 5 and all(x["skipped_charging"] == "as_discharge" for x in sc3)
+    # amendment 2: the same 5 points under option 3 ("proven_only"), named _sc3p
+    assert N.name_of({**p, "skipped_charging": "proven_only"}) == "one_big_n5_nolim_sc3p"
+    sc3p = [x for x in N.points() if N.name_of(x).endswith("_sc3p")]
+    assert len(sc3p) == 5 and all(x["skipped_charging"] == "proven_only" for x in sc3p)
+    assert sorted(N.name_of(x)[:-1] for x in sc3p) == sorted(N.name_of(x) for x in sc3)
+    assert len({N.name_of(x) for x in N.points()}) == len(N.points())          # no two points share a name

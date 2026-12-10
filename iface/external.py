@@ -8,7 +8,9 @@ wrap_external, which returns an ExternalAgent bound to the server's Session.
   sends: validate now, send when the sim resumes). run_m1 sends what ExternalAgent returns with origin = this agent's
   id, so the bus binds the sender (D69); there is no argument for the sender.
 - Pauses: at registration (step 0), at any step where a new call_nominations, reject, imbalance or peak_settle reached
-  the agent, and at price round 1 and the final price round of each call. Between pauses the latest nomination stands.
+  the agent, and at price round 1 and the final price round of each call; with the run's reference_notice setting,
+  also when the agent's reference for a call arrives (in the same step, before the deadline; usually the round-1
+  pause, whose reason then says so). Between pauses the latest nomination stands.
 - Dispatch (no message carries it, so the rule is fixed and documented): during the window of a binding call the
   battery follows the nomination the exchange holds as binding there (D78: the agent's latest accepted nomination for
   the step from any call, sent before the binding deadline; an earlier call's nomination carries over), battery kW =
@@ -29,6 +31,18 @@ from agents.tool_iface import ToolInterface
 from exchange import messages as M
 
 PAUSE_TYPES = {"call_nominations", "reject", "imbalance", "peak_settle", "peak_statement"}
+# reference_notice (owner, Dec 10; the run's reference_notice setting) is not a PAUSE_TYPE: it arrives after the agents'
+# act(k) at the step before the call's deadline, so an event pause (at the next act) would come after the deadline.
+# It pauses the sim in between_price_rounds instead, in the same step, before the deadline.
+REFERENCE_NOTE = ("Your acting-alone reference (net_kw, site net per step of the call's window). Where imbalance_base "
+                  "is true, every step of this binding call's window that no accepted nomination of yours covers "
+                  "(steps_without_nomination; a nomination from any call, sent before its deadline, carries over) "
+                  "counts as you nominating this reference: deviation beyond the free band pays imbalance. Staying "
+                  "silent leaves your battery on its own acting-alone plan, which can differ from the reference. "
+                  "Before the deadline, nominate your own plan, or nominate the reference itself with fill "
+                  "\"reference\" if you want to be held to it and have your battery deliver it. Where imbalance_base "
+                  "is false the reference only stands in for your load in this call's price rounds (or is your "
+                  "refund basis).")
 _SESSION: "Session | None" = None
 
 
@@ -201,6 +215,8 @@ class ExternalAgent:
         self.registered_sent = False
         self.n_followed = 0                # steps dispatched to a binding nomination
         self._last_round_seen = None
+        self.references: dict[str, dict] = {}   # call_id -> reference_notice payload for this battery (+ t_utc)
+        self._new_refs: list[str] = []           # calls whose reference arrived since the last pause
         self.iface = ExternalIface(self)
 
     def __getattr__(self, name):           # anything else run_m1 reads (counters) comes from the honest agent
@@ -221,6 +237,9 @@ class ExternalAgent:
             self.calls[p["call_id"]] = p
         if typ == "reject":
             self.rejected.add(p.get("ref_msg_id"))
+        if typ == "reference_notice" and p.get("asset_id") == self.asset_id and isinstance(p.get("call_id"), str):
+            self.references[p["call_id"]] = {**p, "t_utc": m.get("t_utc")}
+            self._new_refs.append(p["call_id"])
         if typ in PAUSE_TYPES:
             self._events.append(typ)
 
@@ -300,6 +319,11 @@ class ExternalAgent:
         idle = [float(v) for v in self.inner.base_export[i0:i0 + n]]
         if fill == "battery_idle":
             return idle, {"fill": fill, "steps": n, "from_latest": 0, "from_battery_idle": n}
+        if fill == "reference":        # reference notice (Dec 10): the reference this battery received for the call
+            ref = self.references.get(call["call_id"])
+            if ref is None or len(ref.get("net_kw") or []) != n:
+                return None, {"steps": n, "reference_received": ref is not None}
+            return [float(v) for v in ref["net_kw"]], {"fill": fill, "steps": n, "from_reference": n}
         queued = set()
         for raw in self.outbox:
             try:
@@ -324,6 +348,22 @@ class ExternalAgent:
                           "first_not_covered_utc": self.iso[i0 + missing[0]]}
         kw = [idle[k] if v is None else v for k, v in enumerate(latest)]
         return kw, {"fill": fill, "steps": n, "from_latest": n - len(missing), "from_battery_idle": len(missing)}
+
+    def references_for_open_calls(self) -> list[dict]:
+        """Reference notice (Dec 10): the reference received for each call still open (deadline after now), with the
+        number of the window's steps no delivered, not rejected nomination of this agent covers (fill latest's rule),
+        i.e. where the reference applies if nothing else is sent. Non-draining; empty when the run sends no notices."""
+        out = []
+        for cid, ref in self.references.items():
+            c = self.calls.get(cid)
+            if c is None or c["deadline_utc"] <= self.t:
+                continue
+            _, cnt = self.fill_nomination(c, "latest")
+            out.append({"call_id": cid, "binding": bool(ref.get("binding")),
+                        "imbalance_base": bool(ref.get("imbalance_base")), "deadline_utc": c["deadline_utc"],
+                        "window": ref["window"], "net_kw": ref["net_kw"],
+                        "steps_without_nomination": int(cnt.get("steps_not_covered", cnt.get("from_battery_idle", 0)))})
+        return out
 
     def _drain(self) -> list[str]:
         out, self.outbox = self.outbox, []
@@ -352,14 +392,20 @@ class ExternalAgent:
 
     def between_price_rounds(self, k: int, soc: float, price_version: int, price) -> list[str]:
         last = next((m for m in reversed(self.received) if m["msg_type"] == "peak_price"), None)
+        reasons = []
         if (last is not None and last["msg_id"] != self._last_round_seen
                 and (last["payload"]["round"] == 1 or last["payload"]["final"])):
             self._last_round_seen = last["msg_id"]
             p = last["payload"]
-            self.session.pause({"step": k, "t_utc": self.t,
-                                "reason": f"price round {p['round']} for call {p['call_id']}"
-                                          + (" (final: nominations after this one are not priced again)"
-                                             if p["final"] else "")})
+            reasons.append(f"price round {p['round']} for call {p['call_id']}"
+                           + (" (final: nominations after this one are not priced again)" if p["final"] else ""))
+        if self._new_refs:     # reference notice: pause before the deadline, even without a round-1 pause
+            new, self._new_refs = list(dict.fromkeys(self._new_refs)), []
+            reasons.append("your acting-alone reference for call " + ", ".join(new) + " arrived (reference_notice in "
+                           "read_inbox; your_reference_for_open_calls): nominate before the deadline, or the "
+                           "reference counts where no accepted nomination covers a step")
+        if reasons:
+            self.session.pause({"step": k, "t_utc": self.t, "reason": "; ".join(reasons)})
         return self._drain()
 
     def between_clearings(self, k, soc, price_version, price) -> list[str]:

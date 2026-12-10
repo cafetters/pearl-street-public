@@ -25,6 +25,7 @@ import numpy as np
 import pandas as pd
 
 from bench.runinfo import run_header
+from sim import fleet_scale
 from sim.data import REPO, Slice, load_config, load_slice, to_hourly, write_bench_inputs
 
 OUT = REPO / "runs" / "m0"     # default; a config's m0_dir (relative to the repo) overrides it
@@ -159,6 +160,7 @@ def replay(B, xh, steps=4):
 def main(cfg_path):
     cfg = load_config(cfg_path)
     s = load_slice(cfg["data_dir"], cfg["start"], cfg["end"], cfg["slice_tz"])
+    cfg, s = fleet_scale.apply(cfg, s, cfg["slice_tz"])     # owner, Dec 10 (unchanged without fleet_scale)
     B = load_bench(s)
     use_slice(B, s)
 
@@ -233,6 +235,8 @@ def main(cfg_path):
         },
         "regression": regression,
     }
+    if fleet_scale.EFFECTIVE in cfg:      # only with fleet_scale, so other ceilings are unchanged
+        result["fleet_scale"] = cfg[fleet_scale.EFFECTIVE]
 
     out_dir = m0_dir(cfg)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -551,6 +555,8 @@ def main_dc(cfg_path):
 if __name__ == "__main__":
     args = [a for a in sys.argv[1:] if a not in ("--controllable", "--network", "--dc")]
     path = args[0] if args else REPO / "configs" / "dev_2day.yaml"
+    if len(args) < len(sys.argv[1:]) and fleet_scale.setting(load_config(path)) is not None:
+        raise SystemExit("fleet_scale is built for the plain ceiling only (not --controllable, --network or --dc)")
     if "--controllable" in sys.argv[1:]:
         main_controllable(path)
     elif "--network" in sys.argv[1:]:

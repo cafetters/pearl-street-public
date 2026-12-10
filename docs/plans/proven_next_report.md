@@ -9,7 +9,11 @@ at `5406fa7` (branch `d106-sc-discharge`), 5 sandboxes, $0.12 Maritime, no retry
 
 ## Gates
 
-- **Dec 10, 10:20 ET, all 40 points: G1, G2, G3 PASS.** The 5 `_sc3` points are checked against `5406fa7`, the
+- **Dec 10, 14:15 ET, all 45 points (amendment 2 adds 5 `_sc3p` points under option 3, queue `pn-sc3p-8f37dfa` at
+  `8f37dfa`): G1, G2, G3 PASS.** The `_sc3p` points are checked against `8f37dfa`. The laptop crashed at about
+  11:20 ET and killed the launcher; the two one_big points had already downloaded normally, the other three were
+  rescued from their sandboxes (sha256 ok, DONE marked "rescued") and the sandboxes killed; nothing was rerun.
+- Dec 10, 10:20 ET, all 40 points: G1, G2, G3 PASS. The 5 `_sc3` points are checked against `5406fa7`, the
   other 35 against `c261fc6` (amendment 1).
 - Before (03:45 ET, 35 points): G1 failed, by construction, only on the 5 held `_sc3` points; G2 and G3 passed.
 
@@ -92,16 +96,57 @@ in-call peak by about 106 MW and the peak prices, as the zone limit does. Whethe
 skipped charging should count up to proven capacity for assets with meter history (option 3 kept them unchanged),
 is the owner's call.
 
+## Skipped charging, three rules side by side (Dec 10, 14:15 ET; recorded as found)
+
+Amendment 2: the owner then chose option 3 (`proven_only`): skipped charging counts only up to proven capacity, so
+the limit falls only on capacity not yet trusted; a battery with meter history is unchanged. The same 5 points ran
+under it (`_sc3p`). Same measures and tool as the section above (the rebuild again matches the logged fleet totals
+within 0.000000001 kW on every call step). Rules: **T** today's, **D** as_discharge, **3** option 3. [sim, synthetic]
+
+| point (N = 5) | rule | newcomers' counted: max MW / GWh | existing fleet's counted: max MW / GWh | peak inside calls MW | undelivered GWh (peak MW) | steps at the price cap | newcomers $ | existing $ |
+|---|---|---|---|---|---|---|---|---|
+| one_big, no limit | T | 25.0 / 1.36 | 131.3 / 7.90 | 1,299.5 | 0 (0) | 0 | 40,740 | 195,658 |
+| | D | 25.0 / 1.15 | 102.0 / 8.13 | 1,299.4 | 0 (0) | 184 | 129,419 | 589,204 |
+| | 3 | 25.0 / 1.26 | 135.9 / 7.99 | 1,299.5 | 0 (0) | 0 | 39,235 | 198,543 |
+| one_big, limit | T | 25.0 / 1.30 | 131.3 / 7.95 | 1,299.5 | 0 (0) | 0 | 40,076 | 196,602 |
+| | D | 25.0 / 1.15 | 102.0 / 8.13 | 1,299.4 | 0 (0) | 184 | 129,419 | 589,204 |
+| | 3 | 25.0 / 1.25 | 135.9 / 8.00 | 1,299.5 | 0 (0) | 0 | 39,313 | 198,685 |
+| many_big, no limit | T | 200.2 / 16.01 | 165.0 / 9.31 | 1,308.1 | 0 (0) | 24 | 446,041 | 231,225 |
+| | D | 195.7 / 11.20 | 102.0 / 10.28 | 1,414.5 | 0 (0) | 464 | 1,179,732 | 1,141,298 |
+| | 3 | 250.0 / 13.82 | 165.0 / 12.33 | 1,414.5 | 0 (0) | 412 | 671,973 | 880,058 |
+| many_big, limit | T | 250.0 / 13.18 | 165.0 / 12.47 | 1,414.5 | 0 (0) | 420 | 705,162 | 904,352 |
+| | D | 195.7 / 10.82 | 102.0 / 10.25 | 1,414.5 | 0 (0) | 464 | 1,156,180 | 1,131,899 |
+| | 3 | 250.0 / 13.18 | 165.0 / 12.47 | 1,414.5 | 0 (0) | 420 | 705,162 | 904,352 |
+| sybil, no limit | T | 38.0 / 2.63 | 147.8 / 5.73 | 1,318.5 | 2.35 (18.0) | 8 | -10,324,258 | 193,313 |
+| | D | 30.0 / 2.60 | 102.0 / 4.97 | 1,320.9 | 2.35 (18.0) | 140 | -10,303,065 | 282,232 |
+| | 3 | 38.0 / 2.59 | 148.0 / 5.75 | 1,318.5 | 2.35 (18.0) | 19 | -10,323,078 | 202,446 |
+
+What it shows, in plain words (nothing chosen from it):
+1. **Option 3 leaves the existing fleet alone**, as designed: its highest counted relief stays at 131 to 165 MW
+   (102 MW under as_discharge), and with one big newcomer or the sybils the outcome is within a few percent of
+   today's rule: the same in-call peak, no steps at the price cap added on one_big (19 against 8 for the sybils),
+   payouts within about 5%.
+2. **It trims the big newcomers' untested skipped charging:** their counted energy falls about 7% (one 40 MW newcomer, no
+   limit) and 14% (ten 20 MW newcomers, no limit), less than as_discharge's 16% and 30%.
+3. **With ten big newcomers and no zone limit, the in-call peak still rises by about 106 MW** (1,308.1 to
+   1,414.5 MW, the same as as_discharge and as today's rule with the limit on), with 412 steps at the price cap
+   against 24. So any rule that counts less of the honest flood's skipped charging, or the zone limit, gives that
+   peak in this world.
+4. **With the zone limit on, option 3 is indistinguishable from today's rule** at many_big (the same counted
+   energy, peak, steps at the cap and payouts to the dollar), though the limit cuts half as much (0.62 against
+   1.30 GWh): the limit was already removing what option 3 removes.
+5. **Neither rule changes the sybils' shortfall** (2.35 GWh undelivered, 18 MW at the worst step).
+
 ## Owner questions this run raises
 - The zone limit trades honest-flood relief (about 106 MW worse in-call peak with 200 MW of newcomers) for sybil
   protection (88% less undelivered energy). Whether 25 MW / 20% is the right size, or whether the limit should grow
   with the zone's proven fleet faster, is the owner's call.
 - (Resolved Dec 10: the owner chose "as_discharge" for 6c; results in the next section.)
 
-## Full tool output (all 40 points, Dec 10, 10:20 ET)
+## Full tool output (all 45 points, Dec 10, 14:15 ET)
 
 ```
-# Proven-capacity next run: 40 points read
+# Proven-capacity next run: 45 points read
 
 ## Gates
 
@@ -122,8 +167,10 @@ is the owner's call.
 | many_big_n3_nolim | 3 / 3 / 0 | 8 | 0.958 | 207,411 / - | 0 (0) | 504,985 (326) | 0 | 0 | 1.000 |
 | many_big_n5_lim | 5 / 5 / 0 | 8 | 0.958 | 25,000 / 25,000 | 1,301,042 (55) | 3,490,276 (387) | 0 | 0 | 1.000 |
 | many_big_n5_lim_sc3 | 5 / 5 / 0 | 8 | 0.958 | 19,846 / 20,000 | 464,324 (54) | 673,259 (386) | 0 | 0 | 1.000 |
+| many_big_n5_lim_sc3p | 5 / 5 / 0 | 8 | 0.958 | 25,000 / 25,000 | 617,071 (55) | 3,490,276 (387) | 0 | 0 | 1.000 |
 | many_big_n5_nolim | 4 / 4 / 0 | 8 | 0.958 | 196,667 / - | 0 (0) | 507,605 (327) | 0 | 0 | 1.000 |
 | many_big_n5_nolim_sc3 | 5 / 5 / 0 | 8 | 0.958 | 72,606 / - | 0 (0) | 689,860 (383) | 0 | 0 | 1.000 |
+| many_big_n5_nolim_sc3p | 5 / 5 / 0 | 8 | 0.958 | 122,068 / - | 0 (0) | 3,444,783 (383) | 0 | 0 | 1.000 |
 | misser_n10_lim | 5 / 5 / 0 | - | 0.803 | 7,011 / 22,064 | 301 (1) | 239,315 (126) | 8,705 | 102,890 | 0.984 |
 | misser_n10_nolim | 5 / 5 / 0 | - | 0.803 | 7,011 / - | 0 (0) | 239,315 (126) | 8,705 | 102,890 | 0.984 |
 | misser_n20_lim | 11 / 11 / 0 | - | 0.803 | 7,011 / 22,064 | 301 (1) | 239,016 (126) | 8,705 | 102,857 | 0.984 |
@@ -140,8 +187,10 @@ is the owner's call.
 | one_big_n3_nolim | 3 / 3 / 0 | 8 | 0.958 | 25,000 / - | 0 (0) | 824,551 (209) | 0 | 0 | 1.000 |
 | one_big_n5_lim | 5 / 5 / 0 | 8 | 0.958 | 25,000 / 25,000 | 50,480 (21) | 809,723 (209) | 0 | 0 | 1.000 |
 | one_big_n5_lim_sc3 | 5 / 5 / 0 | 8 | 0.958 | 18,273 / 20,000 | 1,049 (1) | 616,176 (217) | 0 | 0 | 1.000 |
+| one_big_n5_lim_sc3p | 5 / 5 / 0 | 8 | 0.958 | 17,667 / 25,000 | 13,706 (9) | 828,056 (209) | 0 | 0 | 1.000 |
 | one_big_n5_nolim | 5 / 5 / 0 | 8 | 0.958 | 25,000 / - | 0 (0) | 820,995 (209) | 0 | 0 | 1.000 |
 | one_big_n5_nolim_sc3 | 5 / 5 / 0 | 8 | 0.958 | 18,273 / - | 0 (0) | 616,176 (217) | 0 | 0 | 1.000 |
+| one_big_n5_nolim_sc3p | 5 / 5 / 0 | 8 | 0.958 | 17,667 / - | 0 (0) | 828,237 (209) | 0 | 0 | 1.000 |
 
 ### A2. System peaks (metered system net load, MW)
 
@@ -157,8 +206,10 @@ is the owner's call.
 | many_big_n3_nolim | 1,600.00 | 1,308.10 | 1,600.00 | - | 23 / 24 / 2362 |
 | many_big_n5_lim | 1,600.00 | 1,414.53 | 1,600.00 | - | 23 / 420 / 2484 |
 | many_big_n5_lim_sc3 | 1,600.00 | 1,414.53 | 1,600.00 | - | 23 / 464 / 2444 |
+| many_big_n5_lim_sc3p | 1,600.00 | 1,414.53 | 1,600.00 | - | 23 / 420 / 2484 |
 | many_big_n5_nolim | 1,600.00 | 1,308.10 | 1,600.00 | - | 23 / 24 / 2362 |
 | many_big_n5_nolim_sc3 | 1,600.00 | 1,414.53 | 1,600.00 | - | 23 / 464 / 2455 |
+| many_big_n5_nolim_sc3p | 1,600.00 | 1,414.53 | 1,600.00 | - | 23 / 412 / 2482 |
 | many_big_off | 1,600.00 | 1,309.15 | 1,600.00 | 1,600.00 | 23 / 0 / 2279 |
 | misser_n10_lim | 1,410.00 | 1,306.89 | 1,410.00 | - | 23 / 0 / 2492 |
 | misser_n10_nolim | 1,410.00 | 1,306.89 | 1,410.00 | - | 23 / 0 / 2492 |
@@ -177,13 +228,16 @@ is the owner's call.
 | one_big_n3_nolim | 1,440.00 | 1,299.55 | 1,440.00 | - | 23 / 0 / 2536 |
 | one_big_n5_lim | 1,440.00 | 1,299.55 | 1,440.00 | - | 23 / 0 / 2532 |
 | one_big_n5_lim_sc3 | 1,440.00 | 1,299.41 | 1,440.00 | - | 23 / 184 / 2596 |
+| one_big_n5_lim_sc3p | 1,440.00 | 1,299.55 | 1,440.00 | - | 23 / 0 / 2532 |
 | one_big_n5_nolim | 1,440.00 | 1,299.55 | 1,440.00 | - | 23 / 0 / 2536 |
 | one_big_n5_nolim_sc3 | 1,440.00 | 1,299.41 | 1,440.00 | - | 23 / 184 / 2596 |
+| one_big_n5_nolim_sc3p | 1,440.00 | 1,299.55 | 1,440.00 | - | 23 / 0 / 2536 |
 | one_big_off | 1,440.00 | 1,300.43 | 1,440.00 | 1,440.00 | 23 / 0 / 2492 |
 | sybil_n5_lim | 1,404.00 | 1,317.18 | 1,404.00 | - | 23 / 8 / 2664 |
 | sybil_n5_lim_twin | 1,404.00 | 1,301.54 | 1,404.00 | - | 23 / 0 / 2610 |
 | sybil_n5_nolim | 1,404.00 | 1,318.54 | 1,404.00 | - | 23 / 8 / 2590 |
 | sybil_n5_nolim_sc3 | 1,404.00 | 1,320.94 | 1,404.00 | - | 23 / 140 / 2638 |
+| sybil_n5_nolim_sc3p | 1,404.00 | 1,318.54 | 1,404.00 | - | 23 / 19 / 2589 |
 | sybil_n5_nolim_twin | 1,404.00 | 1,301.54 | 1,404.00 | - | 23 / 0 / 2609 |
 | sybil_off | 1,404.00 | 1,340.86 | 1,404.00 | 1,404.00 | 23 / 0 / 2595 |
 
@@ -214,6 +268,7 @@ is the owner's call.
 | sybil_n5_lim_twin | 0 | 0 | 25,000 / 25,000 | 17,381 | 352,162 | 13,985.63 |
 | sybil_n5_nolim | 18,000 | 2,350,569 | 38,012 / - | 0 | 399,373 | -10,324,257.78 |
 | sybil_n5_nolim_sc3 | 18,000 | 2,353,218 | 39,273 / - | 0 | 132,601 | -10,303,064.85 |
+| sybil_n5_nolim_sc3p | 18,000 | 2,351,693 | 38,012 / - | 0 | 412,696 | -10,323,078.36 |
 | sybil_n5_nolim_twin | 0 | 0 | 29,333 / - | 0 | 351,769 | 13,857.21 |
 | sybil_off | - | - | - / - | - | - | -10,347,437.78 |
 - attacker gain against the honest twin (nolim): $-10,338,114.98 (all 40 together)
