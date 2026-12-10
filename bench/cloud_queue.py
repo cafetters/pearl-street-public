@@ -121,7 +121,11 @@ CODE = f"{HOME}/pearl-street"
 # ends however it ends, so a killed launcher never leaves a stale lock
 LOCK_PATH = Path(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()) / "pearl-street" / "cloud_queue.lock"
 LOCK_WAIT_S = 10
-AWAKE_WAIT_S, AWAKE_GIVE_UP_S = 60, 1800  # account at --max-awake: re-check every 60 s, give the slot back after 30 min
+AWAKE_WAIT_S, AWAKE_GIVE_UP_S = 60, 1800  # account at --max-awake: re-check every 60 s; machine-lock give-up 30 min
+# Owner, Dec 10: a full account (other queues busy) is not an infrastructure failure. The awake-slot wait keeps going
+# for up to ACCOUNT_FULL_WAIT_S (logging the count every ACCOUNT_FULL_LOG_S) before it counts as one; 30 min used to
+# fail a pre-registered run while another queue held all 60 slots.
+ACCOUNT_FULL_WAIT_S, ACCOUNT_FULL_LOG_S = 8 * 3600, 600
 # Maritime errors read "... returned HTTP <code>: {json}". These are worth waiting out; anything else fails at once.
 CP_RETRY_WAITS_S = (5, 15, 30)       # Nov 20: transient copy errors are retried in place (copies are idempotent)
 CP_TRANSIENT = re.compile(r"PUT /files|GET /files|Okibi Identity|i/o timeout|timed out|timeout|WinError 10060|"
@@ -1160,9 +1164,9 @@ class Queue:
         """Hold until the whole account has fewer than --max-awake sandboxes awake (ours, other queues', the hosted
         exchange's). Called with create_lock held, so this launcher's own workers can't both take the last one, and
         returns holding the machine lock, so another launcher can't either; the caller releases it after the create."""
-        t0, said = time.time(), False
+        t0, said, last_log = time.time(), False, time.time()
         while True:
-            self.hold_machine_lock(t0)
+            self.hold_machine_lock(time.time())         # the 30-min lock give-up counts per attempt, not per wait
             try:
                 awake = [s for s in self.mar.live_sandboxes() if s.get("state") not in ("ended", "paused")]
             except BaseException:
@@ -1174,8 +1178,12 @@ class Queue:
             if not said:
                 self.log(f"[{name}] {len(awake)} sandboxes awake on the account (max {self.args.max_awake}): waiting")
                 said = True
-            if time.time() - t0 > AWAKE_GIVE_UP_S:
-                raise QueueError(f"account stayed at {len(awake)} awake sandboxes for {AWAKE_GIVE_UP_S // 60} min")
+            elif time.time() - last_log >= ACCOUNT_FULL_LOG_S:
+                self.log(f"[{name}] still waiting for an awake slot: {len(awake)} awake, "
+                         f"{(time.time() - t0) / 60:.0f} min so far")
+                last_log = time.time()
+            if time.time() - t0 > ACCOUNT_FULL_WAIT_S:
+                raise QueueError(f"account stayed at {len(awake)} awake sandboxes for {ACCOUNT_FULL_WAIT_S // 3600} h")
             if self.stop.wait(AWAKE_WAIT_S):
                 raise Stopped("queue stopped while waiting for an awake slot")
 

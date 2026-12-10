@@ -971,3 +971,12 @@ def test_daily_soft_cap_refuses_without_owner_approval():
         cq.check_spend(args, Mar(4999), 3600, lambda m: None)
     args.owner_approved_over_daily = True
     cq.check_spend(args, Mar(4999), 3600, lambda m: None)
+
+
+def test_a_full_account_is_waited_out_not_failed_after_30_min():
+    """Owner, Dec 10: other queues holding every slot must not fail a run after AWAKE_GIVE_UP_S (30 min)."""
+    assert cq.ACCOUNT_FULL_WAIT_S >= 4 * 3600 > cq.AWAKE_GIVE_UP_S
+    import inspect
+    src = inspect.getsource(cq.Queue.wait_awake_slot) if hasattr(cq, "Queue") else ""
+    if src:
+        assert "ACCOUNT_FULL_WAIT_S" in src and "AWAKE_GIVE_UP_S" not in src.split("hold_machine_lock")[-1]
