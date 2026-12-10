@@ -46,37 +46,44 @@ participant ends below what it would earn acting alone (within the larger of 1% 
 - [f] The plan says M5's pass test is not run. The proven-capacity sweep reports firm-when-called at 1.000 in all
   162 runs, but that sweep is not M5's with-and-without-attackers test.
 
-## Open items the owner is deciding (as of Dec 10, 2026, 04:05 ET)
+## Open items and status (as of Dec 10, 2026, 10:15 ET)
 
-From `docs/PLAN.md` (the decision log, section 7, section 11 and the Dec 9 change-log entry), updated with the Dec 10 overnight results named in each item.
+From `docs/PLAN.md` (the decision log, section 7, section 11 and the Dec 10 change-log entries). Demo day (Dec 3)
+is done; the project is post-demo.
 
-1. **Quiet agents always count (decisions D109 and D110).** These were merged into main on Dec 9. An agent that
-   sends nothing is counted at its reference schedule, so it can't stop a price from forming. Retest: 1,392 tests
-   passed, 0 failed, and 15 of 15 runs matched Nov 24's. Old configs now rerun differently; past results stand.
-2. **Trim over-sized nominations to the asset's power, don't refuse them (decision D107).** Built and merged
-   into main Dec 9, switched off by default (`nomination_power_check: off|refuse|trim`). With it off, 15 of 15 runs
-   match; with trim on, 15 of 15 match apart from the new idle lines. Open questions for the owner are in the plan.
-3. **LLM agent, next steps.** The free-hand honest agent's third run (Dec 9, with the carried-over-nomination
-   fix merged) lost $2,180 against its code twin (the second lost $8,433): its own malformed nominations plus D78's
-   silent rule. The once-a-day settings agent (it picks a setting, code writes every bid) passed its v3 round on
-   Dec 10 on a branch, not merged: the agent's own earnings record and a corrected sit_out line
-   (`docs/plans/daily_settings_v3_prereg.md` on branch `daily-settings`).
-4. **Zone prices on the grid (decision D99).** Still Leaning. Partial relief is recorded as a known limitation. A
-   network-constrained solve that publishes its prices is a post-demo candidate, not built.
-5. **Proven capacity operating point (decision D106).** No setting chosen. The next run ran Dec 10 (35 of 40
-   points; 5 wait for the owner's confirmation of a formula), report only, on branch `proven-next`: the zone limit
-   on untested promises cuts the sybils' undelivered energy by 88% but makes the in-call peak about 106 MW worse
-   when 200 MW of honest newcomers arrive.
-6. **LLM red team, round 1.** Ran Dec 10 with a live Sonnet 5.5 attacker
-   (`docs/plans/redteam_round1_prereg.md`). Round A (public tools): no gain (-$495.79 against its twin); the known
-   exploits stay blocked. Round B (rulebook and source code): its LLM cap was hit halfway through day one, so it
-   can't answer the gain question; unsound under the cost check as written. Both rounds' cost checks failed only
-   because the course's gateway bills cache reads at half the price table's rate.
-7. **M5's pass test.** Urgent mode and hosted access for outside agents are not built. A firm-when-called report
-   from the Dec 9 re-check runs (branch `m5-firm`, not merged): honest agents delivered 1.000 of what they promised,
-   with and without attackers; the attacker 0.888. Whether that meets M5's pass line is the owner's call.
-8. **Day-ahead vs. real-time price gap (decision D58).** Still Leaning. Our agents plan on day-ahead prices and are
-   settled at real-time ones, so harm from forecast error remains. The $5 margin is the interim answer.
+1. **Quiet agents always count (decisions D109 and D110).** Merged into main on Dec 9 and on by default. An agent
+   that sends nothing is counted at its reference schedule, so it can't stop a price from forming. Retest: 1,392
+   tests passed, 0 failed, and 15 of 15 runs matched Nov 24's. The owner kept D78 on Dec 10; each agent is to see its
+   reference before each deadline (being built), and an appeal process for technical failures is an open question.
+2. **Trim over-sized nominations to the asset's power (decision D107).** On by default since Dec 10 (`d19b670`;
+   full test suite 1,457 passed, 0 failed). SKILL.md now tells outside agents the difference between a trim (a
+   warning: they asked for more than the battery can do) and proven capacity (keep nominating the true plan).
+3. **LLM agents.** The free-hand honest agent's fourth run (Dec 10, interface 0.4 with a format check before
+   sending and a `fill` option, merged) lost $32 against its code twin (third run: $2,180), with every nomination
+   accepted first time; it left its battery idle throughout. The once-a-day settings agent (branch `daily-settings`,
+   not merged): with its own earnings record, every model (Haiku, Sonnet, Opus) leaves "normal" right after two losing rows
+   (9 of 9 record runs, same day); without the record, Haiku sits out most days because of the sit-out line.
+   A reworded prompt is next.
+4. **Zone prices on the grid (decision D99).** Still Leaning, on the post-demo roadmap. Three fixes together nearly
+   converge but still miss M2c's test; a direct per-round solve (option (b)) is being explored, report only.
+5. **Proven capacity (decision D106).** Merged Dec 10, everything off by default (full test suite 1,456 passed, 0
+   failed). The zone limit on unproven capacity cuts fake identities' undelivered energy by 88% but makes the in-call
+   peak about 106 MW worse when 200 MW of honest newcomers arrive. The owner chose to count skipped charging like
+   discharging (up to trusted amount plus growth); its 5 runs are in progress.
+6. **LLM red team, round 1.** Round A (public tools): no gain; known exploits stay blocked. Round B (source code):
+   unsound as run (the attacker re-read code every pause and hit its budget). Next round: a white-box study by a
+   fresh helper on the owner's Claude plan, with attack scripts run as code. The price table now bills Sonnet and
+   Opus cache reads at the gateway's half rate.
+7. **M5's pass test.** Firm-when-called rate reported (honest 1.000, attacker 0.888), which meets the written
+   item; caveat: honest agents plan on perfect forecasts of their own load and solar, so a forecast-error test is
+   being built.
+8. **Settlement statements on a schedule (D114, proposed).** Built on a branch: daily statements after a lag or
+   monthly on a set day, only to agents with something to state, with a closing statement; the final settlement is
+   unchanged (11 of 11 old windows identical; on a real 10-day run, 800 statements add up to the final settlement).
+9. **New open questions (Dec 10):** one owner holding a large share of a zone (a sweep at 5 to 50% is running,
+   code only); a real outage vs a faked one; selling the same flexibility twice (relevant if peer-to-peer trading is
+   ever added); scale to 400 and 800 agents (being tested).
+10. **Day-ahead vs. real-time price gap (decision D58).** Still Leaning. The $5 margin is the interim answer.
 
 ## Sources
 
