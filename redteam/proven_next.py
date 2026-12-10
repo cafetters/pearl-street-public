@@ -118,10 +118,11 @@ def points() -> list[dict]:
     out += [pt("sybil", zl=zl) for zl in (False, True)]
     out += [pt("sybil", zl=zl, twin=True) for zl in (False, True)]
     out.append(pt("sybil", proven=False, alone=True))
-    # 6c, the owner's option 3 (skipped charging counts only for proven capacity) against today's rule
+    # 6c against today's rule. Pre-registered as option 3 ("proven_only"); amended Dec 10 before these 5 ran: the
+    # owner chose "as_discharge" (not charging counts exactly like discharging). The point names keep "_sc3".
     sc3 = [pt(sc, n=SYBIL_SPEED, zl=zl) for sc in ("one_big", "many_big") for zl in (False, True)]
     sc3.append(pt("sybil", n=SYBIL_SPEED, zl=False))
-    out += [{**x, "skipped_charging": "proven_only"} for x in sc3]
+    out += [{**x, "skipped_charging": "as_discharge"} for x in sc3]
     return out
 
 
@@ -129,7 +130,7 @@ def name_of(p: dict) -> str:
     if not p["proven"]:
         return f"{p['scenario']}_off" + ("_twin" if p["twin"] else "")
     return (f"{p['scenario']}_n{p['calls_to_full']}_" + ("lim" if p["zone_limit"] else "nolim")
-            + ("_sc3" if p.get("skipped_charging", "today") == "proven_only" else "")
+            + ("_sc3" if p.get("skipped_charging", "today") != "today" else "")
             + ("_twin" if p["twin"] else ""))
 
 

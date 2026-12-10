@@ -38,4 +38,4 @@ points:
   zone_limit: true
   twin: false
   acting_alone: false
-  skipped_charging: proven_only
+  skipped_charging: as_discharge

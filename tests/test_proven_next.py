@@ -220,3 +220,72 @@ def test_skipped_charging_counts_only_up_to_proven_capacity_with_proven_only():
     assert P.Config.from_dict(PC).skipped_charging == "today"
     with pytest.raises(ValueError):
         P.Config.from_dict({**PC, "skipped_charging": "never"})
+
+
+# ---------------------------------------------------------------- 6c, the owner's choice (Dec 10): skipped charging as discharge
+def _old_ceilings(ref_kw, idle_kw, s, cfg):
+    """The two rules exactly as they were before "as_discharge" was added (copied from exchange/proven.py at b293e05)."""
+    if cfg.skipped_charging == "proven_only":
+        skip = min(idle_kw - ref_kw, s.proven_kw)
+        return (max(0.0, s.proven_kw + cfg.step_kw + skip), max(0.0, s.proven_kw + skip))
+    return (max(0.0, idle_kw + s.proven_kw + cfg.step_kw - ref_kw), max(0.0, idle_kw + s.proven_kw - ref_kw))
+
+
+_GRID_REF = (-40000.0, -20000.0, -5000.0, -1000.0, -0.5, 0.0, 0.5, 1000.0, 5000.0, 30000.0)
+_GRID_IDLE = (-3000.0, 0.0, 2000.0)
+_GRID_PROVEN = (0.0, 1000.0, 5000.0, 25000.0)
+
+
+def test_today_and_proven_only_ceilings_are_unchanged_by_the_new_option():
+    from dataclasses import replace
+    for rule in ("today", "proven_only"):
+        cfg = replace(CFG, skipped_charging=rule)
+        for pk in _GRID_PROVEN:
+            s = P.State(proven_kw=pk, alpha=1.0, beta=1.0, new=True, clean_calls=0)
+            for ref in _GRID_REF:
+                for idle in _GRID_IDLE:
+                    assert P.ceilings(ref, idle, s, cfg) == _old_ceilings(ref, idle, s, cfg), (rule, pk, ref, idle)
+
+
+def test_skipped_charging_as_discharge_counts_relief_from_either_source_only_up_to_proven_plus_step():
+    """Not charging counts exactly like discharging: export above idle and skipped charging together count at most
+    proven + step (firm: proven). The 40 MW newcomer proven at 5 MW, whose reference charges at 40 MW, counts at most
+    5.5 MW (today 45.5 MW, option 3 10.5 MW); a trusted 5 MW battery whose reference charges at 5 MW counts 5.5 MW,
+    not 10.5 MW (unlike option 3, assets with meter history are affected); where the reference does not charge
+    (ref >= idle) nothing changes; it is never looser than today's rule or option 3."""
+    from dataclasses import replace
+    ad = replace(CFG, skipped_charging="as_discharge")
+    po = replace(CFG, skipped_charging="proven_only")
+    s = P.State(proven_kw=5000.0, alpha=1.0, beta=1.0, new=True, clean_calls=0)
+    assert P.ceilings(ref_kw=-40000.0, idle_kw=0.0, s=s, cfg=ad) == (5500.0, 5000.0)
+    t = P.State(proven_kw=5000.0, alpha=99.0, beta=1.0, new=False, clean_calls=0, trusted=True, seen_kw=5000.0)
+    assert P.ceilings(-5000.0, 0.0, t, ad) == (5500.0, 5000.0)
+    assert P.ceilings(-5000.0, 0.0, t, CFG) == (10500.0, 10000.0)
+    liar = P.State(proven_kw=0.0, alpha=1.0, beta=3.0, new=True, clean_calls=0)
+    assert P.ceilings(-1000.0, 0.0, liar, ad) == (500.0, 0.0)
+    for pk in _GRID_PROVEN:
+        s = P.State(proven_kw=pk, alpha=1.0, beta=1.0, new=True, clean_calls=0)
+        for ref in _GRID_REF:
+            for idle in _GRID_IDLE:
+                got = P.ceilings(ref, idle, s, ad)
+                today, opt3 = P.ceilings(ref, idle, s, CFG), P.ceilings(ref, idle, s, po)
+                assert got[0] <= pk + CFG.step_kw and got[1] <= pk
+                assert got[0] <= today[0] and got[1] <= today[1]
+                assert got[0] <= opt3[0] and got[1] <= opt3[1]
+                if ref >= idle:
+                    assert got == today
+                assert got == (max(0.0, pk + CFG.step_kw + min(idle - ref, 0.0)), max(0.0, pk + min(idle - ref, 0.0)))
+
+
+def test_skipped_charging_as_discharge_is_set_from_the_run_config():
+    from redteam import proven_next as N
+    assert P.Config.from_dict({**PC, "skipped_charging": "as_discharge"}).skipped_charging == "as_discharge"
+    assert P.Config.from_dict({**PC, "skipped_charging": "proven_only"}).skipped_charging == "proven_only"
+    p = {"scenario": "one_big", "proven": True, "calls_to_full": 5, "zone_limit": False, "twin": False,
+         "acting_alone": False, "skipped_charging": "as_discharge"}
+    assert N.proven_cfg(p)["skipped_charging"] == "as_discharge"
+    assert P.Config.from_dict(N.proven_cfg(p)).skipped_charging == "as_discharge"
+    assert N.name_of(p) == "one_big_n5_nolim_sc3"
+    assert N.name_of({**p, "skipped_charging": "today"}) == "one_big_n5_nolim"
+    sc3 = [x for x in N.points() if N.name_of(x).endswith("_sc3")]
+    assert len(sc3) == 5 and all(x["skipped_charging"] == "as_discharge" for x in sc3)

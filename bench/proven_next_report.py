@@ -2,10 +2,12 @@
 gates pass or fail; the behaviour is reported, never judged. [sim, synthetic]
 
     python -m bench.proven_next_report <runs root> --configs configs/proven_next [--commit <sha>]
+        [--commit-for RUN=SHA ...]
     python -m bench.proven_next_report --saved-point <point folder>    # the gates' measures on one saved point
 
 Gates (each fails closed):
   G1 every pre-registered config has its summary.json with its one point, at the pinned commit (header and trace);
+     a run named in --commit-for (by a written amendment in the pre-registration) is checked against its own commit;
   G2 roster coverage (CLAUDE.md rule 10 with D101): for every point, every roster agent in its trace header is covered
      by the point's measures (registered, not refused, in the point's own trace; a settlement row; with proven capacity
      on, a starting state) or reported as excluded from roster_status (bench/roster_cover.py);
@@ -126,10 +128,12 @@ def determinism(root: Path, a_run: str, b_run: str, point: str, rows: dict) -> l
     return fails
 
 
-def gates(root: Path, configs: Path, commit: str | None) -> tuple[list[str], dict]:
+def gates(root: Path, configs: Path, commit: str | None, commit_for: dict | None = None) -> tuple[list[str], dict]:
     from redteam.proven_next import REPEAT, name_of
     exp = expected_runs(configs)
     fails, rows = [], {}
+    commit_for = dict(commit_for or {})
+    fails += [f"G1: --commit-for names {rn}, not a pre-registered run" for rn in sorted(set(commit_for) - set(exp))]
     for rn, c in exp.items():
         f = root / rn / "summary.json"
         if not f.is_file():
@@ -141,8 +145,9 @@ def gates(root: Path, configs: Path, commit: str | None) -> tuple[list[str], dic
             fails.append(f"G1: {rn}: expected one row {name_of(c['points'][0])}")
             continue
         row = d["rows"][0]
-        if commit and not (hc.startswith(commit) and (row.get("git_commit") or "").startswith(commit)):
-            fails.append(f"G1: {rn}: commit {hc[:12]} / trace {str(row.get('git_commit'))[:12]}, not {commit}")
+        want = commit_for.get(rn, commit)
+        if want and not (hc.startswith(want) and (row.get("git_commit") or "").startswith(want)):
+            fails.append(f"G1: {rn}: commit {hc[:12]} / trace {str(row.get('git_commit'))[:12]}, not {want}")
         traces = sorted(point_dir(root, rn, row["name"]).glob("exchange_*/trace.jsonl"))
         if len(traces) != 1:
             fails.append(f"G1: {rn}: expected one exchange trace, found {len(traces)}")
@@ -242,6 +247,8 @@ if __name__ == "__main__":
     ap.add_argument("root", nargs="?")
     ap.add_argument("--configs", default="configs/proven_next")
     ap.add_argument("--commit", default=None)
+    ap.add_argument("--commit-for", nargs="+", default=[], metavar="RUN=SHA",
+                    help="runs at another commit by a written amendment (docs/plans/proven_next_prereg.md)")
     ap.add_argument("--saved-point", default=None)
     a = ap.parse_args()
     if a.saved_point:
@@ -250,7 +257,7 @@ if __name__ == "__main__":
         sys.exit(1 if res["coverage"]["missing"] else 0)
     if not a.root:
         ap.error("give the runs root or --saved-point")
-    fails, rows = gates(Path(a.root), Path(a.configs), a.commit)
+    fails, rows = gates(Path(a.root), Path(a.configs), a.commit, dict(x.split("=", 1) for x in a.commit_for))
     print(f"# Proven-capacity next run: {len(rows)} points read\n")
     print("## Gates\n")
     print("\n".join(f"- FAIL {x}" for x in fails) if fails else "- G1, G2, G3: PASS")

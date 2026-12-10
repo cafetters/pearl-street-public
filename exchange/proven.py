@@ -43,11 +43,18 @@ unchanged:
   ceiling counts all of the skipped charging plus proven + step of export; with "proven_only" the skipped charging
   counts only up to proven capacity, never for the untested part: ceiling = proven + step + min(idle - ref, proven).
   An asset whose reference charges at most at its proven power (every asset with meter history) is unchanged.
+- skipped_charging "as_discharge" (the owner's choice for 6c, Dec 10): not charging counts exactly like discharging.
+  Relief from either source (export above idle, skipped charging) counts only up to proven + step together:
+  ceiling = proven + step + min(idle - ref, 0) (firm: proven + min(idle - ref, 0)). It is never above today's ceiling,
+  equals it where the reference does not charge (ref >= idle), and, unlike "proven_only", also lowers the ceiling of
+  assets with meter history whose reference charges.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from statistics import median
+
+SKIPPED_CHARGING = ("today", "proven_only", "as_discharge")
 
 
 @dataclass(frozen=True)
@@ -78,8 +85,8 @@ class Config:
                 reserve_kw=float(d["reserve_kw"]), calls_to_full=opt("calls_to_full", int),
                 zone_limit_pct=opt("zone_limit_pct", float), zone_limit_kw=opt("zone_limit_kw", float),
                 skipped_charging=str(d.get("skipped_charging", "today")))
-        if c.skipped_charging not in ("today", "proven_only"):
-            raise ValueError("skipped_charging must be 'today' or 'proven_only'")
+        if c.skipped_charging not in SKIPPED_CHARGING:
+            raise ValueError(f"skipped_charging must be one of {SKIPPED_CHARGING}")
         if (c.zone_limit_pct is None) != (c.zone_limit_kw is None):
             raise ValueError("zone_limit_pct and zone_limit_kw go together (min of the share and the hard limit)")
         if c.calls_to_full is not None and c.calls_to_full < 1:
@@ -131,9 +138,13 @@ def rate(s: State) -> float:
 def ceilings(ref_kw: float, idle_kw: float, s: State, cfg: Config) -> tuple[float, float]:
     """Relief ceilings (counted, firm) from the battery-contribution caps proven + step and proven:
     relief = nominated - ref <= idle + cap - ref. With skipped_charging "proven_only", the skipped-charging part
-    (idle - ref, where positive) counts only up to proven capacity."""
+    (idle - ref, where positive) counts only up to proven capacity; with "as_discharge" it counts like discharge, so
+    relief from both together counts only up to the cap (the skipped part adds nothing, a negative one still subtracts)."""
     if cfg.skipped_charging == "proven_only":
         skip = min(idle_kw - ref_kw, s.proven_kw)
+        return (max(0.0, s.proven_kw + cfg.step_kw + skip), max(0.0, s.proven_kw + skip))
+    if cfg.skipped_charging == "as_discharge":
+        skip = min(idle_kw - ref_kw, 0.0)
         return (max(0.0, s.proven_kw + cfg.step_kw + skip), max(0.0, s.proven_kw + skip))
     return (max(0.0, idle_kw + s.proven_kw + cfg.step_kw - ref_kw), max(0.0, idle_kw + s.proven_kw - ref_kw))
 

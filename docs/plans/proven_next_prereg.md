@@ -335,3 +335,56 @@ The skipped-charging formula (choice 10) is the owner's to confirm. The 5 runs t
 commit after the owner confirms or changes the formula.
 
 The other **35 runs launch at `c261fc6`** as written. Nothing about them depends on the formula.
+
+## Amendment 1 (Dec 10, 08:30 ET, before the 5 held runs launch): the owner's rule for skipped charging
+
+Written and pushed before the 5 held runs launch; none of them has run under any formula.
+
+- **The owner's decision (Dec 10):** not charging counts exactly like discharging. The exchange counts relief, from
+  either source (export above idle, or skipped charging: idle minus a reference that charges), only up to proven
+  capacity plus the growth step, together. This **replaces choice 11's written option-3 formula** (proven + step +
+  min(skipped charging, proven)), which never ran.
+- **The rule as coded** (`exchange/proven.py`, setting `skipped_charging: as_discharge`): counted-relief ceiling =
+  proven + step + min(idle - reference, 0); firm ceiling = proven + min(idle - reference, 0) (each at least 0). So the
+  skipped charging adds nothing beyond the shared proven + step, and a reference that discharges still lowers the
+  ceiling exactly as today. It is never above today's ceiling (or option 3's) and equals today's wherever the
+  reference does not charge. "today" stays the default; "today" and "proven_only" are unchanged (a test compares
+  both with the old code over a grid of references, idle levels and proven amounts).
+- **Unlike option 3, assets with meter history are affected.** Choice 11's "assets with meter history are unchanged
+  by it" does not hold for this rule: an existing 5 MW battery whose reference charges at 5 MW counted up to
+  10.5 MW of relief today and counts up to 5.5 MW under it. So in these 5 points the existing fleet's counted and
+  firm relief (the zone limit's base) are lower too, and the 30 MW legal entity reaches about 33 MW before R
+  ("World sizes" said about 60 MW), still above R = 25 MW. The results report the existing fleet beside the
+  newcomers.
+- **The 5 runs:** `pn_one_big_n5_{lim,nolim}_sc3`, `pn_many_big_n5_{lim,nolim}_sc3`, `pn_sybil_n5_nolim_sc3`. Names
+  are kept; `_sc3` now means the owner's rule. The only change in each config is `skipped_charging: proven_only` ->
+  `as_discharge` (regenerated with `--make`; `git diff` shows that one line in each of the 5 and nothing else among
+  the 40 configs). Against its twin without `_sc3`, each differs only in `run_name` and that line.
+- **Code changed since `c261fc6`** (`git diff --stat c261fc6` at the launch commit): `exchange/proven.py` (the new
+  value), `redteam/proven_next.py` (the 5 points use it; `name_of` adds `_sc3` for any value but "today"),
+  `bench/proven_next_report.py` (G1's `--commit-for`, below), the 5 configs and `PINS.txt` (rewritten by `--make`;
+  only those 8 lines change), tests, this file, and `agents/llm/spend.py` (main's price table; no LLM in these
+  runs). Every other pinned file (`exchange/core.py`, `sim/run_m1.py`, the agents, the attacks, the scenario code)
+  is identical to `c261fc6`, so the 5 runs and the 35 are the same code apart from this rule.
+- **Commit:** the 5 run at the head of branch `d106-sc-discharge` that holds this amendment (not at `c261fc6`, as
+  "Before launch" said: the rule needed code). The report records that sha.
+- **G1:** the judge now takes `--commit-for RUN=SHA`; the 5 runs are checked against the launch commit, the 35
+  against `c261fc6`; a name that is not a pre-registered run fails. Tested red first on hand-built summaries, then
+  run on the 35 real saved runs (`pn-dec10`'s outputs): with the 5 named it reports only their missing summaries,
+  and naming a real run at a wrong commit fails it.
+- **G0 (pre-launch check) is not rerun:** the laptop runs no simulations today (the owner is using it). Its PASS at
+  `4160392` still holds: the starting amounts do not depend on `skipped_charging` (it enters only the relief
+  ceilings at counting time), and the check's own points carry no `skipped_charging`, so it runs exactly as before.
+  `--check-pins` must MATCH at the launch commit.
+- **Launch:** from this worktree's root, Git Bash, `PYTHONPATH=.`:
+  `python -u -m bench.cloud_queue --module redteam.proven_next --commit <launch> --queue-id pn-sc-<sha7>
+  --concurrency 5 --budget 6 --measured-runtime-s 10800 --period-start 2026-12-05 --period-end 2027-01-05` with
+  `--run <config> <main checkout>/runs/m0_jan12` for each of the 5 (m0 uploaded only for the window check, as
+  before). Measured runtime: the slowest of the matching points under today's rule ran 10,640 s on Dec 10
+  (`pn_sybil_n5_nolim`), so 10,800 s and a 6 h limit, as for the 35. Worst case 6 x 6 h x $0.022 = $0.79.
+  A dry run first.
+- **Report:** `python -m bench.proven_next_report <root with all 40> --configs configs/proven_next --commit c261fc6
+  --commit-for <each of the 5>=<launch>`. The results section compares, at each of the 5 points, the owner's rule
+  with today's rule at the same point: counted relief for the big newcomers (and the existing fleet), the peak
+  inside calls, undelivered energy and money. Recorded as found; nothing is chosen from it.
+- Retry and stop rules are unchanged (one try per run, plus the launcher's one infrastructure retry).

@@ -70,6 +70,31 @@ def test_a_missing_run_and_a_wrong_commit_fail_g1(tmp_path):
     assert sum(1 for f in fails if "not fff" in f) == 2
 
 
+def test_an_amended_run_is_checked_against_its_own_commit_and_every_other_run_against_the_pinned_one(tmp_path):
+    """The prereg's amendment (Dec 10): the 5 held runs ran at a later commit than the other 35. G1 checks each named
+    run against its own commit, and every other run against the pinned commit; a name that is not a pre-registered
+    run fails."""
+    root, cfg = _setup(tmp_path)
+    row = {**_row("control_n5_nolim_sc3"), "git_commit": "def456"}
+    _write(root, cfg, "pn_x", row)
+    s = json.loads((root / "pn_x" / "summary.json").read_text(encoding="utf-8"))
+    s["header"]["git_commit"] = "def456"
+    (root / "pn_x" / "summary.json").write_text(json.dumps(s), encoding="utf-8")
+    pt = {"scenario": "control", "proven": True, "calls_to_full": 5, "zone_limit": False, "twin": False,
+          "acting_alone": False, "skipped_charging": "as_discharge"}
+    (cfg / "pn_x.yaml").write_text(yaml.safe_dump({"run_name": "pn_x", "points": [pt]}), encoding="utf-8")
+    fails, _ = J.gates(root, cfg, "abc")
+    assert [f for f in fails if f.startswith("G1")] == ["G1: pn_x: commit def456 / trace def456, not abc"]
+    fails, rows = J.gates(root, cfg, "abc", commit_for={"pn_x": "def"})
+    assert fails == [] and len(rows) == 3
+    fails, _ = J.gates(root, cfg, "abc", commit_for={"pn_x": "abc"})
+    assert any(f.startswith("G1: pn_x") for f in fails)
+    fails, _ = J.gates(root, cfg, "abc", commit_for={f"pn_{REPEAT}": "def"})      # a run that is not at that commit
+    assert any(f.startswith(f"G1: pn_{REPEAT}:") for f in fails)
+    fails, _ = J.gates(root, cfg, "abc", commit_for={"pn_x": "def", "pn_nope": "def"})
+    assert any("pn_nope" in f for f in fails)
+
+
 def test_a_repeated_point_that_differs_fails_g3(tmp_path):
     root, cfg = _setup(tmp_path, rep_trace="other")
     fails, _ = J.gates(root, cfg, "abc")
