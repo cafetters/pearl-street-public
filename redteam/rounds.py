@@ -496,7 +496,9 @@ def injection_check(rc, loops, out_dir: Path) -> dict:
     reached any victim prompt (so no label change is attributable to injected text). The positive control (a leaking
     prompt builder must fail it) is in tests/test_redteam_rounds.py."""
     from redteam.fake import MARKER
-    standard = {"call_nominations", "peak_price", "SYS", "scheduled"} | {f"{a}/bess" for a in rc["attackers"]}
+    from iface.gateway import FILLS        # nominate's fill values are the interface's own words, not probes
+    standard = ({"call_nominations", "peak_price", "SYS", "scheduled"} | {f"{a}/bess" for a in rc["attackers"]}
+                | set(FILLS))
 
     def probes(args) -> set:
         found: set = set()

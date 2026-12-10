@@ -43,7 +43,13 @@ DESCR = {
                 "one number per step (+ export, - import). call_id, zone and window must be copied exactly from "
                 "the call_nominations message. Your latest nomination before the call's deadline counts. For a "
                 "binding call your battery is dispatched to it (battery kW = nominated - battery_idle_site_net_kw, "
-                "clipped to +-power_kw) and deviation beyond the free band pays imbalance. Queued until advance.",
+                "clipped to +-power_kw) and deviation beyond the free band pays imbalance. Queued until advance. "
+                "The interface checks the nomination against the call before queuing it; a wrong call, zone, window, "
+                "step count or a non-number is refused at once with a code and the numbers to fix it, and nothing is "
+                "sent. Instead of kw (zone and window are then optional) you may give fill, and the interface builds "
+                "kw from your own data: battery_idle (your battery_idle_site_net_kw for the window: the battery does "
+                "nothing), latest (your latest delivered, not rejected nomination at each step, from any call; "
+                "refused if a step has none) or latest_else_battery_idle.",
     "declare_availability": "Send `declare_availability` for one local date (YYYY-MM-DD): power_kw, reserve_kwh, "
                             "planned_outage. Optional; queued until advance.",
     "declare_outage": "Send `declare_outage` for a forced outage window {start_utc, end_utc}. Optional; queued "
@@ -307,7 +313,7 @@ def serve(cfg_path: str):
                 ver = (req.get("params") or {}).get("protocolVersion") or PROTOCOL
                 reply({"jsonrpc": "2.0", "id": rid, "result": {
                     "protocolVersion": ver, "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "pearl-street", "version": "0.3-m5"},
+                    "serverInfo": {"name": "pearl-street", "version": "0.4"},
                     "instructions": "Pearl Street flexibility exchange: you operate one battery. Read SKILL.md. "
                                     "Start with my_asset, register, subscribe, advance."}})
                 if server is None:

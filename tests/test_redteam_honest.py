@@ -29,7 +29,7 @@ def _course_env(monkeypatch):
 def test_the_honest_role_swaps_only_the_instruction():
     h = A.AttackerLoop("X", None, "anthropic", "claude-haiku-5-5", SpendGuard(1.0, live=False), role="honest")
     a = A.AttackerLoop("X", None, "anthropic", "claude-haiku-5-5", SpendGuard(1.0, live=False))
-    assert h.system.startswith(A.HONEST_SYSTEM) and h.prompt_version == "honest-3"
+    assert h.system.startswith(A.HONEST_SYSTEM) and h.prompt_version == "honest-4"
     assert a.system.startswith(A.SYSTEM) and a.prompt_version == A.PROMPT_VERSION
     assert "honestly" in A.HONEST_SYSTEM and "worse off" not in A.HONEST_SYSTEM
     with pytest.raises(ValueError):

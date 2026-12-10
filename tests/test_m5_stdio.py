@@ -61,7 +61,7 @@ def test_stdio_with_credential(tmp_path):
                               '{"jsonrpc": "2.0", "id": 3, "method": "ping", "pad": "' + "z" * 5000 + '"}',
                               _call(4, "register", {"asset_id": "A/bess", "max_kw": 9000.0}),
                               _call(5, "subscribe", {"signals": ["call_nominations"], "zones": ["SYS"]})])
-    assert out[0]["result"]["serverInfo"]["version"] == "0.3-m5"
+    assert out[0]["result"]["serverInfo"]["version"] == "0.4"
     assert {t["name"] for t in out[1]["result"]["tools"]} >= {"register", "advance", "nominate"}
     assert out[2]["error"]["message"] == "message_too_large" and out[2]["error"]["data"]["max_bytes"] == 4096
     r, err = _res(out[3])

@@ -282,6 +282,49 @@ class ExternalAgent:
                  "window": c["window"]}      # honest-free2 finding: the reminder lacked the window to copy
                 for c in self.calls.values() if c["deadline_utc"] > self.t and c["call_id"] not in mine]
 
+    def fill_nomination(self, call: dict, fill: str) -> tuple[list[float] | None, dict]:
+        """Honest rerun 4 (Dec 10): kw for `call`'s window built from the agent's own data, so it needn't copy an array
+        of up to 152 numbers by hand (rerun 3's malformed nominations). fill:
+        - battery_idle: the battery-idle site net (my_asset's battery_idle_site_net_kw), i.e. the battery does nothing;
+        - latest: at each step, the agent's latest nomination from any call that was delivered (not still queued in
+          this pause), not rejected and sent before its own call's deadline: the values the exchange holds (D78);
+          refused with counts if a step has none;
+        - latest_else_battery_idle: latest, and battery_idle at steps with none.
+        Only the agent's own data; never the battery planner's plan (that would put our reference agent's numbers in
+        an outside agent's hands). Under D107 trim (off by default) latest uses the values sent, not the trimmed ones.
+        Returns (kw, counts) or (None, counts of the uncovered steps)."""
+        from iface.gateway import window_steps
+        w = call["window"]
+        n = window_steps(w, self.dt_h)
+        i0 = self.iso.index(w["start_utc"])
+        idle = [float(v) for v in self.inner.base_export[i0:i0 + n]]
+        if fill == "battery_idle":
+            return idle, {"fill": fill, "steps": n, "from_latest": 0, "from_battery_idle": n}
+        queued = set()
+        for raw in self.outbox:
+            try:
+                queued.add(M.decode(raw)["msg_id"])
+            except Exception:
+                pass
+        latest: list[float | None] = [None] * n
+        for mid, msg in self.sent.items():      # dict order = send order, so the last one wins
+            if msg["msg_type"] != "nominate" or mid in self.rejected or mid in queued:
+                continue
+            p = msg["payload"]
+            c = self.calls.get(p["call_id"])
+            if not c or msg["t_utc"] >= c["deadline_utc"] or c["window"]["start_utc"] not in self.iso:
+                continue
+            j0 = self.iso.index(c["window"]["start_utc"])
+            for j, v in enumerate(p["kw"]):
+                if 0 <= j0 + j - i0 < n:
+                    latest[j0 + j - i0] = float(v)
+        missing = [k for k, v in enumerate(latest) if v is None]
+        if fill == "latest" and missing:
+            return None, {"steps": n, "steps_not_covered": len(missing),
+                          "first_not_covered_utc": self.iso[i0 + missing[0]]}
+        kw = [idle[k] if v is None else v for k, v in enumerate(latest)]
+        return kw, {"fill": fill, "steps": n, "from_latest": n - len(missing), "from_battery_idle": len(missing)}
+
     def _drain(self) -> list[str]:
         out, self.outbox = self.outbox, []
         return out

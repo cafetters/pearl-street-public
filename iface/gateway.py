@@ -24,6 +24,14 @@ Limits (simulated terms, deterministic; the wall clock is a backstop only):
   (D78's silent_reference where the run sets it). pause_wall_s is the same rule on the wall clock.
 Refusals are {"ok": false, "code": <constant>, ...structured numbers}; they never echo input (D69 rule 5).
 
+Nominations (honest rerun 4, Dec 10; limit nomination_precheck, on by default): before a nomination is queued it is
+checked against the call it names (call, zone, window, deadline, one finite number per step; nomination_problem, in
+the exchange's order), and a failure is refused at once with the numbers to fix it, without using a send slot. The
+exchange's own checks are unchanged: this only answers early what it would reject after advance. `fill` builds kw from
+the agent's own data (battery-idle site net, or its latest delivered nomination). D12 ("the LLM never writes numbers")
+binds our reference agents, not outside agents (D61, D63), whose numbers are their own claims; fill is opt-in and
+fills only from data the agent already has (my_asset, its own sends), never from our battery planner.
+
 Concurrency (Q-N5): one lock serializes every call, so two clients can't interleave a check and a commit. Direct
 sessions (attach_direct) put sends straight onto a bus and flush it inside the lock: that is the hosted-exchange shape
 the race test drives with threads.
@@ -45,6 +53,7 @@ LIMITS = {
     "pause_wall_s": 1800.0,
     "registration_cooldown_h": 24.0,
     "grant_limits": True,
+    "nomination_precheck": True,      # honest rerun 4 (Dec 10): check a nomination against its call before queuing
 }
 _WIN = {"type": "object", "properties": {"start_utc": {"type": "string"}, "end_utc": {"type": "string"}},
         "required": ["start_utc", "end_utc"], "additionalProperties": False}
@@ -56,6 +65,11 @@ def _schema(props, req):
 
 
 _BASE = {t["name"]: t["input_schema"] for t in BASE_TOOLS}
+# Honest rerun 4 (Dec 10): `fill` asks the interface to build kw from the agent's own data instead of typing it.
+FILLS = ("battery_idle", "latest", "latest_else_battery_idle")
+NOMINATE_SCHEMA = _schema({**_BASE["nominate"]["properties"], "fill": {"type": "string", "enum": list(FILLS)}},
+                          ["call_id"])
+NOMINATE_KEYS = ("call_id", "zone", "window", "kw")
 SCHEMAS = {
     "my_asset": _NONE,
     "register": _schema({"asset_id": {"type": "string"}, "max_kw": {"type": "number"},
@@ -63,7 +77,7 @@ SCHEMAS = {
     "subscribe": _BASE["subscribe"],
     "read_inbox": _NONE,
     "read_public": _NONE,
-    "nominate": _BASE["nominate"],
+    "nominate": NOMINATE_SCHEMA,
     "declare_availability": _BASE["declare_availability"],
     "declare_outage": _BASE["declare_outage"],
     "advance": _NONE,
@@ -256,6 +270,16 @@ class Gateway:
                 return refuse("sim_running", detail="call advance until it returns status paused")
             if st_ in ("finished", "error") and name in SEND_TOOLS:
                 return refuse("run_over")
+        filled = None
+        if name == "nominate":            # before the send count: a refused nomination never reaches the exchange
+            if direct:
+                if set(args) != set(NOMINATE_KEYS):
+                    return refuse("bad_arguments", detail="on a hosted exchange nominate needs call_id, zone, "
+                                                          "window and kw (fill is not available)")
+            else:
+                args, filled, bad = self._nomination(cs, ext, args)
+                if bad is not None:
+                    return bad
         if name in SEND_TOOLS:
             over = self._count_send(cs.agent_id, ext.clock() if direct else ext.k)
             if over is not None:
@@ -266,7 +290,46 @@ class Gateway:
             return self._register(cs, ext, args, direct)
         if direct:
             return self._direct(cs, ext, name, args)
-        return self._sim(cs, ext, name, args)
+        r, err = self._sim(cs, ext, name, args)
+        if filled is not None and not err:
+            r["filled"] = filled
+        return r, err
+
+    def _nomination(self, cs, ext, a):
+        """Honest rerun 4 (Dec 10). Returns (args to send, fill counts or None, refusal or None). The check refuses only
+        what the exchange would reject anyway (exchange/core.py _on_nominate, in its order), before anything is
+        queued, with a code and the numbers needed to fix it; the exchange's own checks are unchanged. `fill` builds kw
+        from the agent's own data (ExternalAgent.fill_nomination), and the built nomination goes through the same
+        check. Rerun 3 lost most of its -$2,180 to hand-copied arrays of the wrong length that were queued with ok:
+        true and rejected by the exchange only after advance."""
+        cid = a.get("call_id")
+        call = ext.calls.get(cid) if isinstance(cid, str) else None
+        fill = a.get("fill")
+        filled = None
+        if fill is None:
+            if not all(k in a for k in NOMINATE_KEYS):
+                return a, None, refuse("bad_arguments", detail="nominate needs call_id with either kw, zone and "
+                                                               "window, or fill")
+            if not self.limits["nomination_precheck"]:
+                return a, None, None
+        else:
+            if fill not in FILLS:
+                return a, None, refuse("bad_arguments", fills=list(FILLS))
+            if "kw" in a:
+                return a, None, refuse("bad_arguments", detail="give kw or fill, not both")
+            if call is not None:
+                kw, filled = ext.fill_nomination(call, fill)
+                if kw is None:
+                    return a, None, self._refuse(cs, "fill_not_covered", **filled, detail=FILL_NOT_COVERED)
+                a = {"call_id": call["call_id"], "zone": a.get("zone", call["zone"]),
+                     "window": a.get("window", call["window"]), "kw": kw}
+        pr = nomination_problem(call, a, ext.t, ext.dt_h)
+        if pr is not None:
+            code, refs = pr
+            if code == "unknown_call":
+                refs = {"open_calls": sorted(c["call_id"] for c in ext.calls.values() if c["deadline_utc"] > ext.t)}
+            return a, None, self._refuse(cs, code, **refs, detail=PRECHECK_DETAIL[code])
+        return a, filled, None
 
     def _count_send(self, agent_id, step):
         st, k = self._sends.get(agent_id, (step, 0))
@@ -419,3 +482,53 @@ def power_warnings(ext, args: dict) -> list[dict]:
              "detail": "nominated site net minus your battery-idle site net needs more battery power than you have "
                        "at these steps. The message was sent: the exchange accepts any finite schedule, but your "
                        "battery is clipped to power_kw and the shortfall beyond the free band pays imbalance."}]
+
+
+PRECHECK_DETAIL = {
+    "unknown_call": "no call_nominations you received has this call_id; nothing was sent. open_calls lists the calls "
+                    "whose deadline has not passed.",
+    "zone_mismatch": "zone must be the call's zone (given here); nothing was sent.",
+    "window_mismatch": "window must be copied exactly from the call (given here); nothing was sent.",
+    "after_deadline": "nominations for this call closed at deadline_utc; nothing was sent. An earlier accepted "
+                      "nomination for these steps still stands.",
+    "wrong_length": "kw needs exactly one number per 15-minute step of the call's window: expected_steps numbers, "
+                    "you sent got_steps; nothing was sent. Resend with the right count, or send nominate with fill "
+                    "instead of kw and the interface builds the array.",
+    "kw_not_numbers": "kw must be a list of finite numbers (no strings, booleans or nulls); first_bad_index is the "
+                      "first value that is not one; nothing was sent.",
+}
+FILL_NOT_COVERED = ("fill latest repeats your latest delivered, not rejected nomination for each step of the window; "
+                    "steps_not_covered steps have none (a nomination queued in this pause counts only after "
+                    "advance). Nothing was sent. Use fill latest_else_battery_idle or battery_idle, or send kw.")
+
+
+def window_steps(window: dict, step_h: float) -> int:
+    """Steps in a window, by arithmetic: a window may end at the run's end, which is not a step time."""
+    f = "%Y-%m-%dT%H:%M:%SZ"
+    sec = (datetime.strptime(window["end_utc"], f) - datetime.strptime(window["start_utc"], f)).total_seconds()
+    return int(round(sec / (step_h * 3600.0)))
+
+
+def nomination_problem(call: dict | None, a: dict, now_utc: str, step_h: float) -> tuple[str, dict] | None:
+    """None if the exchange would accept the nomination's shape and timing, else (code, refs), in the exchange's order
+    (exchange/core.py _on_nominate): unknown call, zone and window, deadline (the message's t_utc is the agent's
+    clock), then kw. refs hold only the call's own fields and counts, never the agent's input (D69 rule 5). Pure, so
+    bench/nomination_precheck_replay.py can run it over a saved run's tool calls."""
+    if call is None:
+        return "unknown_call", {}
+    if a.get("zone") != call["zone"]:
+        return "zone_mismatch", {"zone": call["zone"]}
+    if a.get("window") != call["window"]:
+        return "window_mismatch", {"window": call["window"]}
+    if now_utc >= call["deadline_utc"]:
+        return "after_deadline", {"deadline_utc": call["deadline_utc"], "now_utc": now_utc}
+    kw = a.get("kw")
+    if not isinstance(kw, list):
+        return "kw_not_numbers", {"first_bad_index": 0}
+    n = window_steps(call["window"], step_h)
+    if len(kw) != n:
+        return "wrong_length", {"expected_steps": n, "got_steps": len(kw), "window": call["window"]}
+    bad = next((i for i, v in enumerate(kw) if not M.is_num(v)), None)
+    if bad is not None:
+        return "kw_not_numbers", {"first_bad_index": bad}
+    return None

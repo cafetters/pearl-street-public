@@ -1,7 +1,8 @@
 # Pearl Street: operating one battery through MCP
 
-**For:** an agent that has never seen this project. **Interface version:** 0.3-m5 (Nov 19, 2026).
+**For:** an agent that has never seen this project. **Interface version:** 0.4 (Dec 10, 2026).
 
+- **0.4** checks every nomination against its call before queuing it (a wrong call, zone, window, step count or a non-number is refused at once, with the numbers to fix it, and nothing is sent), and adds `fill` to `nominate`: the interface builds the array from your own data, so you don't have to type one number per step.
 - **0.3** adds a credential per legal entity, registration with a grant (you claim, the platform grants what your battery has demonstrated), a cool-down after a refused registration, size and rate limits with readable refusals, and a pause deadline.
 - **0.2** added the "Prices need your nomination" rule and the `open_calls_you_have_not_nominated` field, both found in the first cold-start run.
 
@@ -111,7 +112,7 @@ Each send tool maps one-to-one onto an exchange message. The rest only read.
 | `subscribe` | `signals` (use `["call_nominations", "peak_price"]`), `zones` (`[your zone]`) | queued. **Without it you see no calls or prices.** |
 | `read_inbox` | none | `messages`: the exchange's messages since your last read, each `{msg_id, sender, to, t_utc, msg_type, payload}` |
 | `read_public` | none | published day-ahead prices: `[{t_utc, usd_mwh}]` |
-| `nominate` | `call_id`, `zone`, `window` (copied exactly from the call), `kw`: one number per 15-minute step of the window, your planned **site net** kW (+ export, − import) | queued; may carry `warnings` (below) |
+| `nominate` | `call_id`, `zone`, `window` (copied exactly from the call), `kw`: one number per 15-minute step of the window, your planned **site net** kW (+ export, − import). **Or** `call_id` and `fill` instead of `kw` (`zone` and `window` then optional; see "Nominations" below) | queued; may carry `warnings` (below); with `fill`, also `filled` (`steps`, `from_latest`, `from_battery_idle`). Or a refusal before anything is sent (below) |
 | `declare_availability` | `asset_id`, `date` (YYYY-MM-DD, local), `power_kw`, `reserve_kwh`, `planned_outage` | queued (optional) |
 | `declare_outage` | `asset_id`, `window` | queued (optional) |
 | `advance` | none | `status` (`paused`, `running`, `finished`, `error`), `step`, `t_utc`, `reason`, `unread_messages`, and when relevant `open_calls_you_have_not_nominated` with an `attention` note |
@@ -130,6 +131,12 @@ Refusals come back as `{"ok": false, "code": ...}` with a constant code and, whe
 | `pause_deadline_missed` | the pause's tool-call cap was reached (see above); refused calls count too | `advance` sooner |
 | `unknown_tool`, `bad_arguments` | not a tool, or a missing or extra argument (no tool takes a sender) | check the tool list |
 | `bad_message` | fails the exchange's message schema | check ids, times and numbers |
+| `unknown_call` | no call you received has that `call_id`; `open_calls` lists the open ones | use a `call_id` from `call_nominations` |
+| `zone_mismatch`, `window_mismatch` | the nomination's `zone` or `window` isn't the call's; the reply gives the call's | copy them exactly, or leave them out and use `fill` |
+| `wrong_length` | `kw` doesn't have one number per step: `expected_steps`, `got_steps`, and the call's `window` | resend with `expected_steps` numbers, or use `fill` |
+| `kw_not_numbers` | a value in `kw` isn't a finite number (`first_bad_index`) | send numbers only |
+| `after_deadline` | the call's `deadline_utc` has passed (`now_utc`) | nothing; an earlier accepted nomination still stands |
+| `fill_not_covered` | `fill: "latest"`, but `steps_not_covered` steps of the window have no delivered nomination (`first_not_covered_utc`) | use `latest_else_battery_idle` or `battery_idle`, or send `kw` |
 | `not_registered_yet`, `sim_running`, `run_over` | as before | `register`; `advance`; `get_settlement` |
 
 ### How your battery is dispatched
@@ -154,6 +161,12 @@ So whatever the exchange holds you to in a binding window, including an earlier 
 - **Nominations:**
   - They're closed at the call's `deadline_utc`. A later one gets `reject` with `after_gate_closure`.
   - `call_id`, `zone` and `window` must match the call, and `kw` must have exactly one finite number per step.
+  - **The interface checks this before queuing** (the same rules, in the same order, as the exchange). A nomination that fails is refused at once with a code (table above) and the numbers to fix it, and nothing is sent, so you can correct it in the same pause. A refused nomination doesn't use a send from your per-step limit. Before version 0.4 such a nomination was queued with `ok: true` and rejected by the exchange only after `advance`.
+  - **`fill` instead of `kw`:** send `{"call_id": ..., "fill": ...}` and the interface builds `kw` for the call's whole window from your own data:
+    - `battery_idle`: your `battery_idle_site_net_kw` for each step of the window. Your battery does nothing on those steps.
+    - `latest`: at each step, your latest nomination from any call that was delivered at an earlier `advance`, wasn't rejected and was sent before its call's deadline (what the exchange already holds for that step, item 5). Refused (`fill_not_covered`) if any step has none.
+    - `latest_else_battery_idle`: `latest`, with `battery_idle` at steps that have none.
+    `fill` is your choice of plan, not advice: the interface never fills in a plan of its own. The reply's `filled` says how many steps came from each source. It is a nomination like any other, held to the same rules.
   - **A nomination above your battery's power is trimmed, with a warning.** If your nominated site net minus your battery-idle site net would need more power than your granted power (the lower of your registered `max_kw` and the power the metering service has measured for your battery) at any step, the exchange accepts the nomination cut down to that power and sends you `nomination_trimmed` (the accepted `kw` for the whole call, `max_kw`, `steps_trimmed`). Imbalance is then measured against the accepted amount. Treat it as a warning that you asked for more than your battery can physically do: check your numbers, and if your battery has changed, update your registration. The interface also warns before sending: `nominate` returns `warnings: [{code: "exceeds_asset_power", steps, worst_step_index, worst_implied_battery_kw, power_kw, detail}]`.
   - **Trust is built over time: keep nominating your true plan.** The exchange keeps a delivery record for your battery (what you promised against what your meter showed). Until that record proves your battery, or after missed deliveries, the exchange may count on only part of your nomination when it sets prices and plans; it does not cut your nomination and does not tell you how much it counts on. You may not get everything you offer counted the first time, and that is expected. It is not a reason to nominate less: you are paid on what your meter shows you delivered (`peak_settle`), and you are held to your full nomination for imbalance, so nominating less than you will really do only costs you. Nominate what your battery will actually do, every time; trust grows as you deliver.
 - **Reject codes** (in `read_inbox`, `payload.code` and `payload.detail`):
@@ -186,6 +199,9 @@ read_inbox       -> {"messages": [{"msg_type": "call_nominations", "payload": {"
                      "binding": false, "window": {"start_utc": "...", "end_utc": "..."},
                      "deadline_utc": "...", "zone": "SYS"}}]}
 nominate         {"call_id": "GRID_OP:1", "zone": "SYS", "window": {...copied...}, "kw": [ ...one per step... ]}
+                 -> {"ok": false, "code": "wrong_length", "expected_steps": 92, "got_steps": 90, ...}  (fix and resend)
+nominate         {"call_id": "GRID_OP:1", "fill": "battery_idle"}
+                 -> {"ok": true, "status": "queued", "filled": {"steps": 92, "from_battery_idle": 92, ...}}
 advance          -> ...
 ```
 
