@@ -213,7 +213,8 @@ def test_withholding_member_offers_less_delivers_what_it_nominates_and_raises_no
     out = {}
     for name, atk in (("tw", []), ("ws", [{"agent": "A", "type": "withhold", "shade": 1.0}])):
         cfg = _cfg(run_name=name, legal_entities=ents, attackers=atk, delivery_record=True,
-                   peak_response_margin_usd_mwh=5.0)
+                   peak_response_margin_usd_mwh=5.0,
+                   ownership_cap=False)     # a two-agent world: the cap (on by default since Dec 10) would refuse B
         out[name] = run_variant(cfg, s, np.arange(2), tmp_path / name, headroom_mw=0.5)
     tw, ws = out["tw"], out["ws"]
     a = ws["agents"][0]

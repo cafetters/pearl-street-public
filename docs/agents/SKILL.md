@@ -177,6 +177,11 @@ without it the exchange uses its own stand-in values. The rules:
 - **Credential:** one per legal entity (above). Access is still one client per server process. A hosted transport is planned, not built.
 - **Registration:**
   - Your legal entity comes from your credential. The asset must be the one the metering service attests to your entity and agent.
+  - **Ownership-share cap:** one legal entity may hold at most a share of its zone's battery power. The default is 10%, a precaution whose size is a rough figure from synthetic data.
+    - Your entity's first battery in a zone is always accepted, whatever its size.
+    - After that, a registration that would take your entity above its share is refused. `register` still answers `queued`; then a `reject` with code `ownership_cap` arrives in `read_inbox`, with the numbers: `entity_kw` (what your entity already holds), `request_kw`, `cap_kw` and `zone_kw`.
+    - That battery then acts alone, outside the market, for the rest of the run.
+    - The refusal is final for that agent for the run: retrying won't help. Registering it through another agent of the same entity doesn't change the answer either. The cap counts the entity the metering service attests, not the agent.
   - **Demonstrated, not claimed:** the interface grants at most your battery's demonstrated power and tells you (`claimed_kw`, `granted_kw`). The exchange can also reject a claim above demonstrated power (`over_demonstrated_limit`, under its `register_power_check` setting). The acting-alone reference can use the lower of the two (`reference_power_cap`). So over-claiming earns nothing.
   - A refused attempt starts a cool-down in simulated time (`registration_cooldown_h`, 24 h by default). You may then re-apply, with a lower claim if you like.
   - One rejected registration still stops the whole simulated run. That's a known limitation of the simulator harness, not an exchange rule, and a fix is proposed. The interface's checks are there so it doesn't happen.
@@ -199,6 +204,7 @@ without it the exchange uses its own stand-in values. The rules:
   |---|---|
   | `outside_mandate` | outside your registered mandate |
   | `over_demonstrated_limit` | above the battery's demonstrated power |
+  | `ownership_cap` | registration refused: your legal entity already holds its share of the zone's battery power (refs `entity_kw`, `request_kw`, `cap_kw`, `zone_kw`, `max_share`) |
   | `after_gate_closure` | sent after the call's deadline |
   | `not_registered` | not registered |
   | `unauthorized_sender` | wrong agent or owner |

@@ -634,6 +634,7 @@ def run_variant(cfg, s: Slice, part, out_dir: Path, headroom_mw=None, rounds=Non
         proven_capacity=cfg.get("proven_capacity"),                   # owner, Nov 19 (Leaning; off unless set)
         quiet_counts=bool(cfg.get("quiet_counts", False)),            # D110 (on by default since Nov 24, above)
         reference_notice=bool(cfg.get("reference_notice", False)),    # owner, Dec 10 (D78 kept): on by default in 1p (above)
+        ownership_cap=cfg.get("ownership_cap"),                       # owner, Dec 10 (0.10 by default, above)
         **({"settle_from_utc": window_start_utc} if window_start_utc is not None else {}),   # warm-up (off)
         **({"settlement_schedule": cfg["settlement_schedule"]}                  # D114 (proposed): only when set
            if cfg.get("settlement_schedule") is not None else {}),

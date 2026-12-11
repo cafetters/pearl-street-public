@@ -294,7 +294,10 @@ def run_point(p: dict, out: Path, days: int = DAYS, index=CALL_DAY_INDEX) -> dic
         atk = [{**x, "extra_kw": 0.0} for x in w["attackers"]]
     cfg = {**BASE_CFG, "run_name": f"pn_{name_of(p)}", "silent_reference": True,
            **({"proven_capacity": pc} if pc else {}), "newcomers": w["newcomers"], "attackers": atk,
-           "legal_entities": w["legal_entities"], "call_dates": w["call_dates"]}
+           "legal_entities": w["legal_entities"], "call_dates": w["call_dates"],
+           # Big Co holds 30% of the existing fleet on purpose (to test R); the ownership-share cap (on by default
+           # since Dec 10) would refuse H3 to H6, so this pre-registered world keeps it off
+           "ownership_cap": False}
     out = Path(out)
     part = np.arange(len(w["fleet"]))
     r = run_variant(cfg, s, part, out, headroom_mw=HEADROOM_MW)

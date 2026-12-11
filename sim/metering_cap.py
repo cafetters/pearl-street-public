@@ -29,7 +29,10 @@ def with_mode_defaults(cfg: dict, fl: dict) -> dict:
     every mode. A config can still set it false.
     D107 (owner, Dec 10): `nomination_power_check` is "trim" by default in every mode (parity, configs/parity_d107:
     flag off identical, trim on with no trims identical apart from the idle-reference lines). A config can still set
-    it false (off) or true/refuse."""
+    it false (off) or true/refuse.
+    Ownership-share cap (owner, Dec 10; docs/plans/ownership_cap_plan.md): `ownership_cap` is 0.10 by default in
+    every mode, a precaution whose size is a rough figure from synthetic data (the owner-concentration sweep: 5%
+    clean, 10% only just flagged, via phantom capacity). A config can set false (off) or another share in (0, 1]."""
     out = dict(cfg)
     if ("silent_reference" not in out and fl.get("price_mode")
             and out.get("settlement_reference") == "selfish_1p"):
@@ -40,6 +43,7 @@ def with_mode_defaults(cfg: dict, fl: dict) -> dict:
     if ("reference_notice" not in out and fl.get("price_mode")
             and out.get("settlement_reference") == "selfish_1p"):
         out["reference_notice"] = True
+    out.setdefault("ownership_cap", 0.10)
     return out
 
 

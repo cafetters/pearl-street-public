@@ -117,6 +117,25 @@ def _power_mode(value) -> str:
     raise ValueError(f"nomination_power_check must be false, true, 'off', 'refuse' or 'trim', not {value!r}")
 
 
+OWNERSHIP_CAP_DEFAULT = 0.10       # the run default (sim/metering_cap.with_mode_defaults); a rough figure, see below
+
+
+def _ownership_share(value) -> float | None:
+    """The ownership-share cap's setting as a share in (0, 1], or None (off). True means OWNERSHIP_CAP_DEFAULT; the
+    header's own form, {"max_share": x}, reads back as x (trace replay)."""
+    if isinstance(value, dict) and set(value) == {"max_share"}:
+        value = value["max_share"]
+        if isinstance(value, bool):
+            raise ValueError(f"ownership_cap max_share must be a share in (0, 1], not {value!r}")
+    if value is None or value is False:
+        return None
+    if value is True:
+        return OWNERSHIP_CAP_DEFAULT
+    if isinstance(value, (int, float)) and 0.0 < float(value) <= 1.0:
+        return float(value)
+    raise ValueError(f"ownership_cap must be false, true or a share in (0, 1], not {value!r}")
+
+
 class Exchange:
     def __init__(self, run_id: str, operator_id: str, metering_id: str, clock_id: str, zones: list[str],
                  step_minutes: int = 15, require_nominations: bool = False, scarcity_usd_mwh: float | None = None,
@@ -138,7 +157,7 @@ class Exchange:
                  register_power_check: bool = False,
                  nomination_power_check: bool | str | None = False, proven_capacity: dict | None = None,
                  quiet_counts: bool = False, settlement_schedule: dict | None = None,
-                 reference_notice: bool = False):
+                 reference_notice: bool = False, ownership_cap: float | bool | None = None):
         """require_nominations: offers clear only for agents whose nominations cover the need's window (D32).
         scarcity_usd_mwh: the zone's scarcity price for imbalance; None turns imbalance off (M1).
         M2a (D34, D37), all off by default: prep_clearing (an offer clears only if its declared preparation keeps
@@ -244,6 +263,26 @@ class Exchange:
         if register_power_check:
             self.config["register_power_check"] = True
         self.register_power_check = bool(register_power_check)
+        # Ownership-share cap (owner, Dec 10; docs/plans/ownership_cap_plan.md; class default off, runs default on at
+        # 0.10 through sim/metering_cap.with_mode_defaults). register refuses (ownership_cap) a request that would make
+        # one legal entity hold more than this share of the zone's battery power. The zone's battery power is the
+        # demonstrated power_kw of every asset the metering service has attested (asset_limits), never who has
+        # registered, so the order of registration doesn't move it; assets attested with no meter history (D106
+        # newcomers, whose power_kw is paper) are left out of it but count in their own entity's holding. An entity
+        # holding nothing in the zone may always register one asset, whatever its size (single sites are D6's and
+        # D106's per-asset cap's job; the risk measured was many batteries under one owner). Whole assets only: a
+        # partial grant would leave an honest battery charged symmetric imbalance for delivering its own plan.
+        # **10% is a rough figure from synthetic data**: the owner-concentration sweep (Q-N13, one zone, scripted
+        # attacks, two binding calls per window) found 5% clean and 10% only just flagged, via phantom capacity. It
+        # is a precaution, not a measured safe level, and it does not clear the phantom flag. The cap relies on the
+        # attested legal entity: an owner split across shell entities gets around it. asset_limits carry no zone,
+        # so the cap is built for an exchange with one zone (every sim run) and fails closed with more.
+        self.ownership_cap = _ownership_share(ownership_cap)
+        if self.ownership_cap is not None:
+            if len(zones) != 1:
+                raise ValueError("ownership_cap needs an exchange with exactly one zone (asset_limits carry no zone)")
+            self.config["ownership_cap"] = {"max_share": self.ownership_cap}
+        self.ownership_refused: set[str] = set()       # agents refused under the cap: final for the run
         # Q-N10 (owner, Nov 19; off by default): a nomination's relief is bounded by the asset's granted power. The
         # metering service sends each asset's battery-idle site net per call (idle_reference) before any nomination;
         # a nomination above idle + min(mandate max_kw, demonstrated power_kw) on any step is refused
@@ -878,6 +917,8 @@ class Exchange:
             if over:
                 raise Reject("over_demonstrated_limit", "daily_kwh above demonstrated limits", dates=sorted(over)[:100],
                              demonstrated_kwh=demo)
+        if self.ownership_cap is not None:
+            self._check_ownership(aid, p["legal_entity"], assets)
         # D64 tenure (used only with delivery_record): it starts at the later of the exchange's own clock (the last
         # tick) and where the asset's previous holder's tenure ended, never at the message's t_utc, which the sender
         # writes. A future-dated register can't escape billing, a backdated one can't overlap, and an asset
@@ -900,6 +941,34 @@ class Exchange:
             if rows:
                 return [self._msg("zone_rows", aid, msg["t_utc"], {"rows": rows})]
         return []
+
+    def _check_ownership(self, aid, entity, assets):
+        """The ownership-share cap at registration (see __init__): raise Reject("ownership_cap") when the request
+        would take the legal entity's holding in the zone above max_share x the zone's battery power. Refs are
+        exchange-held numbers only (D69 rule 5). Holdings and the request are measured in attested power_kw, never in
+        the mandate's max_kw (a low claim must not fit a whole battery under the cap); an asset with no attested
+        limits is refused. A refusal is final for the agent for the run: a later retry is refused too, so an agent
+        the run has left out of the market (D101, decided at step 0) can't slip in when room frees up."""
+        if aid in self.ownership_refused:
+            raise Reject("ownership_cap", "this agent was refused under the ownership cap for this run",
+                         max_share=self.ownership_cap)
+        if any(a["asset_id"] not in self.limits for a in assets):
+            self.ownership_refused.add(aid)
+            raise Reject("ownership_cap", "no demonstrated power on record for these assets",
+                         max_share=self.ownership_cap)
+        zone_kw = sum(float(l["power_kw"]) for l in self.limits.values() if int(l.get("history_days", 1)) > 0)
+        mine = [a for x, a in self.agents.items() if a["legal_entity"] == entity and x not in self.inactive]
+        held = sum(float(self.limits[x]["power_kw"]) if x in self.limits else float(a["mandate"]["max_kw"])
+                   for a in mine for x in a["assets"])
+        request_kw = sum(float(self.limits[a["asset_id"]]["power_kw"]) for a in assets)
+        cap_kw = self.ownership_cap * zone_kw
+        if not mine and len(assets) == 1:       # an entity's first asset in the zone (one asset) is always admitted
+            return
+        if held + request_kw > cap_kw + 1e-6:
+            self.ownership_refused.add(aid)
+            raise Reject("ownership_cap", "the legal entity would hold more than the ownership cap of the zone's "
+                                          "battery power", entity_kw=held, request_kw=request_kw, cap_kw=cap_kw,
+                         zone_kw=zone_kw, max_share=self.ownership_cap)
 
     def _on_subscribe(self, msg):
         aid = self._registered(msg)

@@ -15,6 +15,9 @@ Registration end to end:
   D61): the gateway sends min(claimed, demonstrated power) and the reply states claimed_kw and granted_kw;
 - D39: a refused attempt (here, or an exchange reject of the register) starts a cool-down in simulated time; a retry
   before retry_after_utc is refused; the agent may re-apply lower.
+- the exchange's ownership-share cap (owner, Dec 10; on by default in runs at 10%, a rough figure from synthetic
+  data) may still reject the register with code ownership_cap after this reply, when the agent's legal entity
+  already holds its share of the zone's battery power; that reject reaches the inbox like any other.
 
 Limits (simulated terms, deterministic; the wall clock is a backstop only):
 - max_arg_bytes on a tool call's arguments (the stdio transport also caps a raw line, max_line_bytes, before parsing);

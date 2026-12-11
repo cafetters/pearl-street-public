@@ -162,7 +162,8 @@ def test_sybil_claiming_its_paper_starts_at_its_paper_and_the_record_keeps_every
 
 def test_shared_legal_entity_reaches_the_exchange_and_the_metering_attestation(tmp_path):
     fleet = (("H1", 5000.0, 20000.0), ("H2", 5000.0, 20000.0), ("H3", 5000.0, 20000.0))
-    extra = {"proven_capacity": PC, "legal_entities": {"H1": "Big Co (simulated)", "H2": "Big Co (simulated)"}}
+    extra = {"proven_capacity": PC, "legal_entities": {"H1": "Big Co (simulated)", "H2": "Big Co (simulated)"},
+             "ownership_cap": False}     # Big Co holds 67% of this 15 MW zone; the cap (on by default) would refuse H2
     r, log, pr = _run(tmp_path, fleet, extra)
     assert r["roster_status"] == {"H1": "active", "H2": "active", "H3": "active"}       # D69 rule 6 accepted both
     ent = {m["sender"]: m["payload"]["legal_entity"] for m in log if m["msg_type"] == "register"}
