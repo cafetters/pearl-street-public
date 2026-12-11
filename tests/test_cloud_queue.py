@@ -1005,3 +1005,34 @@ def test_hard_cap_is_the_owners_400_and_a_blocked_account_stops():
     assert s["hard_cap_usd"] == 400.0 and s["account_cap_usd"] == 20.0
     with pytest.raises(cq.QueueError, match="blocked"):
         cq.check_spend(args, Mar(blocked=True), 3600, lambda m: None)
+
+
+def test_reservations_count_other_queues_against_both_caps(tmp_path, monkeypatch):
+    """Dec 10 review: two launchers starting together must not both spend the same headroom."""
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    import pytest
+    monkeypatch.setattr(cq, "LOCK_PATH", tmp_path / "cloud_queue.lock")
+    later = datetime.now(timezone.utc) + timedelta(hours=1)
+    cq.write_reservation("qa", 45.0, later)
+    cq.write_reservation("qold", 99.0, datetime.now(timezone.utc) - timedelta(minutes=1))   # expired
+    live = cq.live_reservations(exclude="qb")
+    assert set(live) == {"qa"} and live["qa"]["usd"] == 45.0
+    today = datetime.now(timezone.utc).date()
+
+    class Mar:
+        def json(self, *a):
+            if a[:2] == ("billing", "status"):
+                return {"results": {"capCents": 2000, "usedCents": 0, "blocked": False}}
+            return {"results": {"totalCostCents": 0, "computeMinutes": 0}}
+
+    args = SimpleNamespace(period_start=(today - timedelta(days=5)).isoformat(),
+                           period_end=(today + timedelta(days=25)).isoformat(), budget=1,
+                           owner_approved_over_pace=False, owner_approved_over_daily=False)
+    cq.check_spend(args, Mar(), 3600, lambda m: None, others_usd=0.0)
+    with pytest.raises(cq.QueueError, match="daily soft cap"):
+        cq.check_spend(args, Mar(), 3600, lambda m: None, others_usd=50.0)
+    with pytest.raises(cq.QueueError, match="hard stop"):
+        cq.check_spend(args, Mar(), 3600, lambda m: None, others_usd=400.0)
+    cq.write_reservation("qa", None)
+    assert cq.live_reservations() == {}

@@ -37,8 +37,9 @@ Rules enforced before anything is created (PLAN.md section 6):
                queue must be a single --pilot run at 24 h. 2x over 24 h is refused (needs chunking), never capped
   spend        period spend read before starting (`maritime usage get` over the billing period and `billing status`
                usedCents, cross-checked as compute minutes x the Small rate; the largest counts). Hard cap = the
-               lower of the account cap (`billing status` capCents) and $400 (PLAN; owner, Nov 5): spend + the
-               queue's worst case (budget x time limit x rate) must stay under it. Pace = $400 x days elapsed /
+               owner's $400 (PLAN; capCents logged only since Dec 10; a blocked account stops): spend + other
+               running queues' reserved worst cases + this queue's worst case (budget x time limit x rate) must
+               stay under it; the same sum is held to the $50/day soft cap unless --owner-approved-over-daily. Pace = $400 x days elapsed /
                days in period; once spend is over $50, above 1.5x pace is reported and above 2x pace refuses
                without --owner-approved-over-pace
   data         each config's data_dir must be ../data (the snapshot holds the data at /home/user/data); its M0
@@ -890,7 +891,34 @@ def check_caps(args, runs):
         raise QueueError(f"budget {args.budget} is more than runs plus one retry each ({2 * len(runs)})")
 
 
-def check_spend(args, mar, limit_s, log):
+def _reserve_path() -> Path:
+    return LOCK_PATH.with_name("spend_reservations.json")
+
+
+def live_reservations(exclude: str | None = None) -> dict:
+    """Dec 10 review: other launchers' outstanding worst cases (queue id -> {usd, until_utc}), expired ones dropped.
+    Read and written only under the machine lock, so two launchers can't both count the same headroom."""
+    try:
+        rows = json.loads(_reserve_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        rows = {}
+    now = datetime.now(timezone.utc).isoformat()
+    return {q: v for q, v in rows.items() if q != exclude and str(v.get("until_utc", "")) > now}
+
+
+def write_reservation(queue_id: str, usd: float | None, until: datetime | None = None) -> None:
+    """Add (usd given) or remove (usd None) this queue's reservation; expired entries are dropped on every write."""
+    rows = live_reservations(exclude=queue_id)
+    if usd is not None:
+        rows[queue_id] = {"usd": round(float(usd), 4), "until_utc": until.isoformat()}
+    path = _reserve_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(rows, indent=1), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def check_spend(args, mar, limit_s, log, others_usd: float = 0.0):
     today = datetime.now(timezone.utc)
     p0 = datetime.fromisoformat(args.period_start).replace(tzinfo=timezone.utc)
     p1 = datetime.fromisoformat(args.period_end).replace(tzinfo=timezone.utc)
@@ -916,6 +944,8 @@ def check_spend(args, mar, limit_s, log):
     elapsed = max((today - p0).total_seconds() / 86400.0, 1.0)
     pace = HARD_STOP_USD * elapsed / days_in
     worst = args.budget * limit_s / 3600.0 * RATE_USD_H
+    # Dec 10 review: other running queues' worst cases count against both caps until they end (reservations)
+    spend_with_others = spend + float(others_usd)
     s = {"period": [args.period_start, args.period_end], "reported_usd": round(reported, 4),
          "compute_minutes": minutes, "by_minutes_usd": round(by_minutes, 4), "spend_usd": round(spend, 4),
          "pace_usd": round(pace, 2), "days_elapsed": round(elapsed, 2), "days_in_period": round(days_in, 2),
@@ -927,8 +957,12 @@ def check_spend(args, mar, limit_s, log):
         f"pace ${pace:.2f} ({elapsed:.1f} of {days_in:.0f} days); queue worst case ${worst:.4f}; "
         f"hard cap ${cap:.2f} (owner's PLAN cap; Maritime capCents "
         f"{'none' if account_cap is None else f'${account_cap:.2f}'}, logged only)")
-    if spend + worst >= cap:
-        raise QueueError(f"hard stop: spend ${spend:.2f} + queue worst case ${worst:.2f} reaches the hard cap "
+    if others_usd:
+        log(f"other running queues' reserved worst cases: ${others_usd:.4f} (counted against both caps)")
+    s["others_reserved_usd"] = round(float(others_usd), 4)
+    if spend_with_others + worst >= cap:
+        raise QueueError(f"hard stop: spend ${spend:.2f} + others' reserved ${others_usd:.2f} + queue worst case "
+                         f"${worst:.2f} reaches the hard cap "
                          f"${cap:.2f} (owner's PLAN cap)")
     if spend > PACE_FROM_USD and spend > 1.5 * pace:
         s["report"] = f"spend ${spend:.2f} is over 1.5x pace (${1.5 * pace:.2f})"
@@ -942,7 +976,7 @@ def check_spend(args, mar, limit_s, log):
                     float(d.get("computeMinutes") or 0) / 60.0 * RATE_USD_H)
     s.update({"today_usd": round(today_usd, 4), "daily_soft_cap_usd": DAILY_SOFT_USD})
     log(f"spend today (UTC {today.date().isoformat()}): ${today_usd:.4f}; daily soft cap ${DAILY_SOFT_USD:.0f}")
-    if today_usd + worst > DAILY_SOFT_USD and not getattr(args, "owner_approved_over_daily", False):
+    if today_usd + float(others_usd) + worst > DAILY_SOFT_USD and not getattr(args, "owner_approved_over_daily", False):
         raise QueueError(f"today's spend ${today_usd:.2f} + queue worst case ${worst:.2f} is over the ${DAILY_SOFT_USD:.0f} "
                          "daily soft cap: ask the owner first (--owner-approved-over-daily)")
     return s
@@ -1515,6 +1549,10 @@ def cleanup_main(queue_id):
         raise SystemExit(f"queue id must match {NAME_OK.pattern}")
     qdir = REPO / "runs" / "cloud" / "_queues" / queue_id
     qdir.mkdir(parents=True, exist_ok=True)
+    try:
+        write_reservation(queue_id, None)              # a crashed launcher's reservation (it would expire anyway)
+    except OSError:
+        pass
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     with open(qdir / "cleanup.log", "a", encoding="utf-8") as lf:
         def log(msg):
@@ -1663,7 +1701,11 @@ def main(argv=None):
         if not args.dry_run:      # the machine lock for the spend check only, so two launchers can't both count
             lock = LauncherLock().acquire(args.queue_id, wait_s=600)      # the same headroom
         try:
-            report["spend_check"] = check_spend(args, mar, limit_s, log)
+            others = sum(float(v.get("usd", 0)) for v in live_reservations(exclude=args.queue_id).values())
+            report["spend_check"] = check_spend(args, mar, limit_s, log, others_usd=others)
+            if lock is not None:      # reserve this queue's worst case until it ends (or the limit plus waits pass)
+                write_reservation(args.queue_id, report["spend_check"]["queue_worst_case_usd"],
+                                  datetime.now(timezone.utc) + timedelta(seconds=2 * limit_s + ACCOUNT_FULL_WAIT_S))
         finally:
             if lock is not None:
                 lock.release()
@@ -1710,6 +1752,16 @@ def main(argv=None):
         def finalize_error(what, e):
             report.setdefault("finalize_errors", []).append(f"{what}: {e!r}")
             log(f"FINALIZE: {what} failed: {e!r}")
+
+        if not args.dry_run:
+            try:
+                rl = LauncherLock().acquire(args.queue_id, wait_s=120)
+                try:
+                    write_reservation(args.queue_id, None)
+                finally:
+                    rl.release()
+            except Exception as e:  # noqa: BLE001 (it expires by itself)
+                finalize_error("release spend reservation", e)
 
         if q is not None:
             # kill anything of ours still live (normally none: each run kills its own sandbox): by the journal, and
