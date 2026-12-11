@@ -405,7 +405,10 @@ class ExternalAgent:
                            "read_inbox; your_reference_for_open_calls): nominate before the deadline, or the "
                            "reference counts where no accepted nomination covers a step")
         if reasons:
-            self.session.pause({"step": k, "t_utc": self.t, "reason": "; ".join(reasons)})
+            info = {"step": k, "t_utc": self.t, "reason": "; ".join(reasons)}
+            if len(reasons) == 1 and reasons[0].startswith("your acting-alone reference"):
+                info["reference_notice_only"] = True     # Q-N17: a harness may cap turns at this pause
+            self.session.pause(info)
         return self._drain()
 
     def between_clearings(self, k, soc, price_version, price) -> list[str]:

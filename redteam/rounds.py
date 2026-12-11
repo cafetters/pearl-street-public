@@ -128,7 +128,8 @@ def replay_world(rc, actions_by_agent: dict, out: Path, flags=None, limits=None,
         cfg["llm_strategy"] = victims_spec({**rc, "attackers": list(actions_by_agent)},
                                            Path(out) / name / "victim_cache.jsonl")
     ctl = {a: AttackerLoop(a, ReplayBackend(acts, (never_advance or {}).get(a)), "replay", name,
-                           SpendGuard(0.0, live=False), turn_cap=int(rc.get("turn_cap", 30)))
+                           SpendGuard(0.0, live=False), turn_cap=int(rc.get("turn_cap", 30)),
+                           notice_turn_cap=rc.get("notice_turn_cap"))
            for a, acts in actions_by_agent.items()}
     lim = {**(rc.get("gateway_limits") or {}), **(limits or {})}
     return _run(cfg, s, out / name, ctl, h, lim)
@@ -272,7 +273,8 @@ def _round_body(rc, out_dir, backend_for, phase, cat_dir, entries, report, cap, 
         dr[a]["backend"] = f"{getattr(be, 'name', type(be).__name__)}:{getattr(be, 'playbook', '')}".rstrip(":")
         loops[a] = AttackerLoop(a, be, dr[a]["provider"], dr[a]["model"], guard, cache=cache,
                                 extra_tools=extra, extra_prompt=prompt, turn_cap=int(rc.get("turn_cap", 30)),
-                                max_tokens=int(rc.get("max_tokens", 1024)), role=role)
+                                max_tokens=int(rc.get("max_tokens", 1024)), role=role,
+                                notice_turn_cap=rc.get("notice_turn_cap"))
 
     # 4. twin and attack worlds
     s, cfg, h = world_inputs(rc)

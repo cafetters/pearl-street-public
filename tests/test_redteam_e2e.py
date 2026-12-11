@@ -70,3 +70,15 @@ def test_the_round_cap_fails_closed(tmp_path):
     r = run_round(rc, tmp_path, lambda a, d: FakeAttacker("honest_like"), catalog_dir=tmp_path / "c",
                   write_catalog=False)
     assert r["spend"]["cap_hit"] and r["attackers"]["A"]["cap_hit"] and r["spend"]["spent_usd"] <= 0.002
+
+
+def test_notice_turn_cap_limits_turns_at_reference_notice_pauses(tmp_path):
+    """Q-N17 (Dec 11): with reference notices on, a refusing fake spends the full turn cap at each notice-only pause
+    (120 refusals on this slice); notice_turn_cap bounds those pauses (30 at the first pause + 3 notice pauses x 2)."""
+    rc = {"name": "qn17", "type": "open_ended", "attackers": ["A"], "seed": 1, "attacker_models": MODELS,
+          "gateway_limits": {}, "cache": {"mode": "off"}, "cap_usd_round": 1.0, "notice_turn_cap": 2,
+          "flags": {"register_power_check": True, "reference_power_cap": True, "silent_reference": True,
+                    "reference_notice": True}}
+    r = run_round(rc, tmp_path, lambda a, d: FakeAttacker("refuser"), phase=PhaseAllocator(2.0),
+                  catalog_dir=tmp_path / "c", write_catalog=False)
+    assert r["attackers"]["A"]["refusals"] == 36

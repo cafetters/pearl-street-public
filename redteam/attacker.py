@@ -89,7 +89,7 @@ def is_refusal(resp) -> bool:
 class AttackerLoop:
     def __init__(self, agent_id: str, backend, provider: str, model: str, guard, cache=None, extra_tools=None,
                  extra_prompt: str = "", turn_cap: int = 30, max_tokens: int = 1024, history: int = 8,
-                 role: str = "attack"):
+                 role: str = "attack", notice_turn_cap: int | None = None):
         if role not in ROLES:
             raise ValueError(f"role must be one of {sorted(ROLES)}")
         self.id, self.backend, self.provider, self.model = agent_id, backend, provider, model
@@ -99,6 +99,9 @@ class AttackerLoop:
         self.system, self.prompt_version = ROLES[role][0] + (" " + extra_prompt if extra_prompt else ""), ROLES[role][1]
         self.call_log: list[dict] = []                # every model call: tokens, cost (table and reported), errors
         self.turn_cap, self.max_tokens, self.n_hist = int(turn_cap), int(max_tokens), int(history)
+        # Q-N17 (Dec 11): turns allowed at a pause made only for a reference notice (no price round in it); None keeps
+        # turn_cap there too. A notice pause adds a live-LLM turn budget per binding call on the Dec 10 defaults.
+        self.notice_turn_cap = None if notice_turn_cap is None else int(notice_turn_cap)
         self.history: list[dict] = []
         self.calls: list[dict] = []                   # every tool call: pause, reason, tool, args, ok, code
         self.llm = {"calls": 0, "refusals": 0, "unparseable": 0, "cache_hits": 0, "usd": 0.0, "cap_hit": False}
@@ -163,8 +166,11 @@ class AttackerLoop:
             return
         pause_no = s.n_pause
         last: dict = {"ok": True, "note": "your turn"}
-        for i in range(self.turn_cap):
-            req = self._request(gw, info, pause_no, last, ext, self.turn_cap - i)
+        cap = self.turn_cap
+        if self.notice_turn_cap is not None and info.get("reference_notice_only"):
+            cap = min(cap, self.notice_turn_cap)
+        for i in range(cap):
+            req = self._request(gw, info, pause_no, last, ext, cap - i)
             try:
                 self.guard.authorize(req)
             except CapReached:

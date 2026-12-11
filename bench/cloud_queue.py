@@ -107,7 +107,7 @@ HARD_STOP_USD, PACE_FROM_USD = 400.0, 50.0
 # Owner, Dec 10: a soft cap of $50 per UTC day; a queue that would take today's spend over it needs the owner's
 # approval first (--owner-approved-over-daily). The $400 hard stop per billing period stays.
 DAILY_SOFT_USD = 50.0
-PERIOD = ("2026-11-04", "2026-12-05")   # first billing period (PLAN.md); pass --period-* once it renews
+PERIOD = ("2026-12-05", "2027-01-05")   # current billing period (renewed Dec 5); pass --period-* once it renews
 EXEC_WAIT_S = 60                         # an attached exec waits at most this long
 STOP_SWEEP_S = 60                        # after a stop, workers get this long to kill their own sandboxes before the
 FIND_WAITS_S = (0, 10, 30)               # listings after a failed create, looking for a sandbox made anyway

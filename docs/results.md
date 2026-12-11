@@ -46,44 +46,38 @@ participant ends below what it would earn acting alone (within the larger of 1% 
 - [f] The plan says M5's pass test is not run. The proven-capacity sweep reports firm-when-called at 1.000 in all
   162 runs, but that sweep is not M5's with-and-without-attackers test.
 
-## Open items and status (as of Dec 10, 2026, 10:15 ET)
+## Open items and status (as of Dec 11, 2026, 00:05 ET)
 
-From `docs/PLAN.md` (the decision log, section 7, section 11 and the Dec 10 change-log entries). Demo day (Dec 3)
-is done; the project is post-demo.
+From `docs/PLAN.md` (the decision log, section 7, section 11 and the change log). Demo day (Dec 3) is done; the
+project is post-demo.
 
-1. **Quiet agents always count (decisions D109 and D110).** Merged into main on Dec 9 and on by default. An agent
-   that sends nothing is counted at its reference schedule, so it can't stop a price from forming. Retest: 1,392
-   tests passed, 0 failed, and 15 of 15 runs matched Nov 24's. The owner kept D78 on Dec 10; each agent is to see its
-   reference before each deadline (being built), and an appeal process for technical failures is an open question.
-2. **Trim over-sized nominations to the asset's power (decision D107).** On by default since Dec 10 (`d19b670`;
-   full test suite 1,457 passed, 0 failed). SKILL.md now tells outside agents the difference between a trim (a
-   warning: they asked for more than the battery can do) and proven capacity (keep nominating the true plan).
-3. **LLM agents.** The free-hand honest agent's fourth run (Dec 10, interface 0.4 with a format check before
-   sending and a `fill` option, merged) lost $32 against its code twin (third run: $2,180), with every nomination
-   accepted first time; it left its battery idle throughout. The once-a-day settings agent (branch `daily-settings`,
-   not merged): with its own earnings record, every model (Haiku, Sonnet, Opus) leaves "normal" right after two losing rows
-   (9 of 9 record runs, same day); without the record, Haiku sits out most days because of the sit-out line.
-   A reworded prompt is next.
-4. **Zone prices on the grid (decision D99).** Still Leaning, on the post-demo roadmap. Three fixes together nearly
-   converge but still miss M2c's test; a direct per-round solve (option (b)) is being explored, report only.
-5. **Proven capacity (decision D106).** Merged Dec 10, everything off by default (full test suite 1,456 passed, 0
-   failed). The zone limit on unproven capacity cuts fake identities' undelivered energy by 88% but makes the in-call
-   peak about 106 MW worse when 200 MW of honest newcomers arrive. The owner chose to count skipped charging like
-   discharging (up to trusted amount plus growth); its 5 runs are in progress.
-6. **LLM red team, round 1.** Round A (public tools): no gain; known exploits stay blocked. Round B (source code):
-   unsound as run (the attacker re-read code every pause and hit its budget). Next round: a white-box study by a
-   fresh helper on the owner's Claude plan, with attack scripts run as code. The price table now bills Sonnet and
-   Opus cache reads at the gateway's half rate.
-7. **M5's pass test.** Firm-when-called rate reported (honest 1.000, attacker 0.888), which meets the written
-   item; caveat: honest agents plan on perfect forecasts of their own load and solar, so a forecast-error test is
-   being built.
-8. **Settlement statements on a schedule (D114, proposed).** Built on a branch: daily statements after a lag or
-   monthly on a set day, only to agents with something to state, with a closing statement; the final settlement is
-   unchanged (11 of 11 old windows identical; on a real 10-day run, 800 statements add up to the final settlement).
-9. **New open questions (Dec 10):** one owner holding a large share of a zone (a sweep at 5 to 50% is running,
-   code only); a real outage vs a faked one; selling the same flexibility twice (relevant if peer-to-peer trading is
-   ever added); scale to 400 and 800 agents (being tested).
-10. **Day-ahead vs. real-time price gap (decision D58).** Still Leaning. The $5 margin is the interim answer.
+1. **A pricing hole found by the white-box red team (Q-N20, new).** A binding call settles at the last price
+   broadcast in the rounds, which comes from what agents said in the rounds; the binding nomination is a separate
+   answer sent afterwards. An agent can claim a huge import in the rounds and then nominate honestly, paying no
+   imbalance. Against honest twins: one agent raised the operator's peak payout from $11,049 to $148,408 in a 2-day
+   January window (attacker +$5,121); a flat version added 98 MW to the system peak. Fix candidates are being tested
+   on a branch, behind flags.
+2. **Quiet agents always count (D109, D110), trim (D107), reference notice (D115), statements (D114), ownership cap
+   (D116).** All on main and on by default (D114 needs a schedule set). Full test suite 1,615 passed, 0 failed at the
+   ownership-cap merge.
+3. **Once-a-day settings agent (branch `daily-settings` and `ds-p4`, not merged).** Prompt p4 removed sitting out
+   (0 of 60 agent-days) and models returned to normal once the earnings total turned positive; judge 9 of 9 gates.
+   A sign-wording flaw in the statement line misled Haiku (cost $153.61); p5 (net amount only) is running.
+4. **Forecast error (branch `forecast-fix`, not merged).** Charging misses at the real-time price (never below $0)
+   instead of a flat $500/MWh cuts sites worse off than acting alone from 787 to 521 of 840, with peak relief
+   unchanged (54.5 MW). A battery that follows the meter cuts it to 370 but costs about 8 MW of peak relief. The one
+   lie tested never paid. Follow-up (a battery that keeps a reserve for the peak; smarter cheaters) is running.
+5. **Phantom capacity (Q-N13).** The ownership cap bounds it but is not a fix; the energy-feasibility check and
+   company-wide demotion from the fix plan are being built and tested, flags off.
+6. **Scale (Q-N18).** At 400 and 800 agents the gap share holds (96%) but price rounds don't converge; a study of
+   the cause and up to three fixes is running.
+7. **Zone prices on the grid (D99).** Still Leaning, post-demo. Option (b) is merged behind a flag, off. Owner
+   decision pending on dropping (b) or pursuing the combined fix.
+8. **Proven capacity (D106).** Merged; the owner chose to limit only untrusted capacity (existing batteries count as
+   trusted).
+9. **LLM harness.** A turn cap at reference-notice pauses (Q-N17) is built for the next live LLM round.
+10. **M5's pass test.** Recorded as reported, with the perfect-forecast caveat (item 4 addresses it).
+11. **Day-ahead vs. real-time price gap (D58).** Still Leaning. The $5 margin is the interim answer.
 
 ## Sources
 
