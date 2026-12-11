@@ -483,8 +483,9 @@ def power_warnings(ext, args: dict) -> list[dict]:
              "worst_step_index": worst, "worst_implied_battery_kw": round(float(args["kw"][worst] - idle[i0 + worst]), 1),
              "power_kw": round(p, 1),
              "detail": "nominated site net minus your battery-idle site net needs more battery power than you have "
-                       "at these steps. The message was sent: the exchange accepts any finite schedule, but your "
-                       "battery is clipped to power_kw and the shortfall beyond the free band pays imbalance."}]
+                       "at these steps. The message was sent: unless the run turned D107's trim off, the exchange "
+                       "accepts it cut to your granted power and sends nomination_trimmed; either way your battery "
+                       "is clipped to power_kw and any shortfall beyond the free band pays imbalance."}]
 
 
 PRECHECK_DETAIL = {
