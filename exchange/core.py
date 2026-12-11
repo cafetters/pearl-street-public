@@ -5,8 +5,9 @@ One entry point, handle(raw JSON) -> list of raw JSON replies, so an MCP tool ca
 It never reads data files and never reads a clock: time comes only from the messages it receives
 (the simulator's `tick` closes gates and triggers settlement).
 """
+import logging
 import math
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from types import MappingProxyType
 from zoneinfo import ZoneInfo
 
@@ -22,6 +23,15 @@ from exchange.settlement import settle_award
 
 ISO = "%Y-%m-%dT%H:%M:%SZ"
 ENERGY_TOL_KWH = 0.01      # daily_kwh checks: floating-point slack, far below anything that matters physically
+# Robustness fix (Dec 11, white-box red team pass 2): agent-supplied dates and windows (declare_availability's date,
+# declare_outage's window, deregister's effective_date) must lie within this many days of the exchange's clock (its
+# last tick; the message's time only before the first tick), and an outage window is at most this long. A year covers
+# any filing a run can use (runs are days to weeks; D64's planned-outage cap is per season), keeps the deadline
+# arithmetic far from datetime's limits (year 1 or 9999 overflowed and stopped the run), and holds an outage window
+# to 35,136 stored steps, inside the 100,000-item list the message schema already accepts (messages.LIST_MAX).
+DECLARATION_HORIZON_DAYS = 366
+INTERNAL_ERROR_DETAIL = "the exchange could not process this message; it was not applied"
+_log = logging.getLogger(__name__)
 
 
 def parse_t(s: str) -> datetime:
@@ -414,6 +424,7 @@ class Exchange:
         self.unheld_at_gate: dict[str, frozenset[str]] = {}
         self._closed_at_release: dict[str, frozenset[str]] = {}
         self.last_tick = ""                                 # the clock's latest tick: the exchange's own time
+        self.internal_errors: list[dict] = []               # agent messages rejected with internal_error (handle)
         self.soc: dict[str, dict[str, float]] = {}         # asset -> t_utc -> SOC kWh (kept only with the record)
         self.ledger = REC.Ledger()
         self.record_done = False
@@ -550,6 +561,17 @@ class Exchange:
             out = handler(msg)
         except Reject as r:
             out = [self._reject(msg, r.code, r.detail, r.refs)]
+        except Exception as e:
+            # Robustness fix (Dec 11): an unexpected error from one agent's message is that message's reject, never a
+            # stop of the bus. The exchange's own services (operator, metering, clock) are not covered: their errors
+            # include the deliberate fail-closed stops (D56, D62, D76 ...) raised at the clock's tick
+            if msg["sender"] in (self.operator_id, self.metering_id, self.clock_id):
+                raise
+            self.internal_errors.append({"msg_id": msg["msg_id"], "sender": msg["sender"],
+                                         "msg_type": msg["msg_type"], "error": type(e).__name__})
+            _log.warning("internal_error: %s %s from %s rejected", msg["msg_type"], msg["msg_id"], msg["sender"],
+                         exc_info=True)
+            out = [self._reject(msg, "internal_error", INTERNAL_ERROR_DETAIL)]
         return [M.encode(m) for m in out]
 
     # ---- helpers ----
@@ -881,6 +903,8 @@ class Exchange:
         if not (isinstance(mandate, dict) and isinstance(mandate.get("max_kw"), (int, float))
                 and isinstance(mandate.get("price_floor"), (int, float))):
             raise Reject("bad_message", "mandate needs numeric max_kw and price_floor", field="mandate")
+        if not mandate["max_kw"] > 0:      # robustness fix (Dec 11): a non-positive power breaks 1p's planner
+            raise Reject("bad_message", "mandate max_kw must be above zero", field="mandate.max_kw")
         assets = p["assets"]
         if not isinstance(assets, list) or not assets:
             raise Reject("bad_message", "assets must be a non-empty list", field="assets")
@@ -1776,6 +1800,27 @@ class Exchange:
         return out
 
     # ---- enrollment, availability and the delivery record (D64, D65) ----
+    def _horizon_day(self, msg) -> int:
+        """The ordinal of the UTC day the declaration horizon is centred on: the clock's last tick, or the message's
+        time before the first tick. Ordinals, so the bound itself never overflows."""
+        return parse_t(self.last_tick or msg["t_utc"]).date().toordinal()
+
+    def _check_horizon_date(self, msg, d: str, field: str):
+        if abs(date.fromisoformat(d).toordinal() - self._horizon_day(msg)) > DECLARATION_HORIZON_DAYS:
+            raise Reject("bad_message", "date must be within the declaration horizon of the exchange's clock",
+                         field=field, horizon_days=DECLARATION_HORIZON_DAYS)
+
+    def _check_horizon_window(self, msg, window):
+        try:
+            t0, t1 = parse_t(window["start_utc"]), parse_t(window["end_utc"])
+        except ValueError:
+            raise Reject("bad_message", "window times must look like 2023-01-02T06:00:00Z", field="window")
+        day, h = self._horizon_day(msg), DECLARATION_HORIZON_DAYS
+        if (t0.date().toordinal() < day - h or t1.date().toordinal() > day + h
+                or t1 - t0 > timedelta(days=h)):
+            raise Reject("bad_message", "window must lie within the declaration horizon of the exchange's clock",
+                         field="window", horizon_days=DECLARATION_HORIZON_DAYS)
+
     def _da_deadline(self, local_date: str) -> str:
         """When day-ahead prices for a local date publish: da_publish_hour_local on the day before, in UTC."""
         d = datetime.fromisoformat(local_date).replace(tzinfo=self.tz) - timedelta(days=1)
@@ -1823,6 +1868,7 @@ class Exchange:
         if p["agent_id"] != aid:
             raise Reject("unauthorized_sender", "agent_id must match the sender", field="agent_id")
         d = p["effective_date"]
+        self._check_horizon_date(msg, d, "effective_date")
         if not d > self._local_date(self._now(msg)):
             raise Reject("bad_message", "deregistration takes effect from a later day", field="effective_date")
         if self._now(msg) >= self._da_deadline(d):
@@ -1864,6 +1910,7 @@ class Exchange:
         p = msg["payload"]
         self._owned_asset(aid, p["asset_id"])
         d = p["date"]
+        self._check_horizon_date(msg, d, "date")
         if self._now(msg) >= self._da_deadline(d):
             raise Reject("after_gate_closure", "availability must be declared before the day's day-ahead prices "
                                                "publish", date=d, deadline_utc=self._da_deadline(d))
@@ -1913,6 +1960,7 @@ class Exchange:
         aid = self._registered(msg)
         p = msg["payload"]
         self._owned_asset(aid, p["asset_id"])
+        self._check_horizon_window(msg, p["window"])
         steps = self._steps(p["window"])
         late = self._now(msg) >= self._da_deadline(self._local_date(steps[0]))
         outs = self.outages.setdefault(p["asset_id"], [])

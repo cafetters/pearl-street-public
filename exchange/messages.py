@@ -98,7 +98,8 @@ REJECT_CODES = ("outside_mandate", "over_demonstrated_limit", "already_sold", "a
                 "sender_mismatch", "direct_delivery", "malformed",       # these three: bus refusals (refusal_notice)
                 "infeasible_declaration",                                # D82, under declared_reference only
                 "over_power_nomination",                 # Q-N10, under nomination_power_check (refuse; trim: no idle ref)
-                "ownership_cap")                         # ownership-share cap at register (owner, Dec 10)
+                "ownership_cap",                         # ownership-share cap at register (owner, Dec 10)
+                "internal_error")                        # an unexpected error on one agent message (robustness, Dec 11)
 
 WINDOW_KEYS = ("start_utc", "end_utc")
 

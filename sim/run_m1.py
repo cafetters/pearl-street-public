@@ -41,7 +41,7 @@ from exchange.core import Exchange
 from exchange.trace.logger import TraceLogger
 from sim import fleet_scale, physics
 from attacks import wrap_attacker
-from sim.metering_cap import reference_kw, with_m5_defaults, with_mode_defaults
+from sim.metering_cap import reference_kw, registered_kw, with_m5_defaults, with_mode_defaults
 from sim.bus import Bus
 from sim.clock import Clock
 from sim.data import REPO, Slice, load_config, load_slice
@@ -262,15 +262,18 @@ def make_declaration_check(ex, bus, agents, usable, s0, avail, base_x, wear: flo
 
     def check(asset: str, as_of: str) -> bool:
         j = j_of.get(asset)
-        regs = [m for m in bus.log if m["msg_type"] == "register" and j is not None and m["sender"] == agents[j].id]
-        if not regs:
+        # robustness fix (Dec 11): the exchange's accepted registration, never a register read from the bus log (a
+        # rejected second register must not size the plan)
+        a = None if j is None else ex.agents.get(str(agents[j].id))
+        if a is None:
             return False
         pmax, floor = ex.declared_limits(asset, iso, as_of)
-        return selfish_plan(float(regs[-1]["payload"]["mandate"]["max_kw"]), usable[j], s0[j], np.zeros(len(iso)),
+        return selfish_plan(float(a["mandate"]["max_kw"]), usable[j], s0[j], np.zeros(len(iso)),
                             avail[j], base_x[j], wear, dt, np.asarray(pmax, float), np.asarray(floor, float)) is not None
     return check
 
 
+CURTAIL_TOL_KW = 1e-6       # robustness fix: requested curtailment within 1 mW of [0, available PV] passes unchanged
 DEFAULT_NOMINATION_SPAN = "operating_day"     # D86: flipped from "horizon" on Nov 6 (owner, scheduled)
 
 
@@ -825,6 +828,81 @@ def run_variant(cfg, s: Slice, part, out_dir: Path, headroom_mw=None, rounds=Non
     idle_sent: set = set()          # Q-N10: calls whose idle references the metering service has sent
     n_idle = 0                      # their own id sequence, so every other metering msg_id is unchanged
     n_site = 0                      # D110 site_net: its own id sequence too
+    ref_calls: dict[str, tuple[dict, bool]] = {}    # call_id -> (call, binding gate): calls whose 1p references went out
+    n_clip, max_clip = 0, 0.0       # robustness fix: requested curtailment clipped to [0, available PV] (stdout only)
+
+    def reference_payload(j, ag, call, binding_gate, pf_, k_, t_, reg_kw):
+        """D56 rule 1p: agent j's selfish_reference payload for one call, from registration (the exchange's accepted
+        mandate, M5-capped), recorded data and the prices published at t_."""
+        w = call["window"]
+        a0 = iso.index(w["start_utc"])
+        a1 = T if w["end_utc"] == end_iso else iso.index(w["end_utc"])
+        bxr = ref_base_x(j, pf_, k_)
+        if d62 and binding_gate:    # the same LP as selfish_site_net, kept as a Plan for D62's paths
+            pl = selfish_plan(reg_kw[ag.id], usable[j], fleet.S0[j], pf_, pv[j] - curt[j], bxr,
+                              float(cfg["wear_usd_mwh"]), dt)
+            q = None if pl is None else bxr + pl.d - pl.c - pl.x
+            if paths is None:
+                q1[j] = pl
+        else:
+            q = selfish_site_net(reg_kw[ag.id], usable[j], fleet.S0[j], pf_, pv[j] - curt[j], bxr,
+                                 float(cfg["wear_usd_mwh"]), dt)
+        if q is None:
+            logger.close()
+            raise RuntimeError(f"D56: no selfish reference plan for {ag.id} at {t_}")
+        extra = {}
+        if ex.declared_reference:
+            # D80: the agent's accepted declarations (as of now) cap power and floor SOC in 1p's planner;
+            # D81: the registered-limits reference goes along, for the void rule at the closing tick
+            pmax, floor = ex.declared_limits(ag.asset_id, iso, t_)
+            q_reg = q
+            if not (np.all(np.isnan(pmax)) and np.all(np.isnan(floor))):
+                q = selfish_site_net(reg_kw[ag.id], usable[j], fleet.S0[j], pf_, pv[j] - curt[j],
+                                     bxr, float(cfg["wear_usd_mwh"]), dt, np.asarray(pmax, float),
+                                     np.asarray(floor, float))
+            extra = {"net_kw_registered": [float(x) for x in q_reg[a0:a1]]}
+            if q is None:   # D82 backstop: never stop the run for one agent; void its declarations here
+                q = q_reg
+                extra["declarations_void"] = True
+        return {"asset_id": ag.asset_id, "call_id": call["call_id"], "window": w,
+                "net_kw": [float(x) for x in q[a0:a1]], **extra}
+
+    def admit_registered(k_, t_, pf_):
+        """Robustness fix (Dec 11): an agent out of the market at the D101 check that the exchange has registered since
+        (a late register, or a new one after a rejected one) is in the market from now on: the metering service serves
+        it (telemetry, references) and, under rule 1p, sends its reference for every call whose references already
+        went out and whose gate is still open. A call that closed before the registration is excused by the exchange
+        (unheld_at_gate). Never a data center kept out (D111)."""
+        nonlocal n_meter
+        new = [j for j in np.flatnonzero(~act) if str(agents[j].id) not in dc_off
+               and str(agents[j].id) in ex.agents and str(agents[j].id) not in ex.inactive]
+        if not new:
+            return
+        for j in new:
+            aid = str(agents[j].id)
+            act[j] = True
+            raw_agents[j].participate = True
+            roster_status[aid] = "active"
+            roster_reason.pop(aid, None)
+        op.idle_net = idle_net_active()
+        print(f"  D101: registered at {t_}, in the market from now: {sorted(str(agents[j].id) for j in new)}",
+              flush=True)
+        open_calls = [(c, b) for c, b in ref_calls.values() if c["deadline_utc"] > t_]
+        if not open_calls:
+            return
+        reg_kw = reference_kw(registered_kw(ex), cfg, {ag.id: float(fleet.P[j]) for j, ag in enumerate(agents)})
+        for call, binding_gate in open_calls:
+            for j in new:
+                payload = reference_payload(j, agents[j], call, binding_gate, pf_, k_, t_, reg_kw)
+                n_meter += 1
+                meter_send([M.encode(M.make("selfish_reference", cfg["metering_id"], "exchange", t_, payload,
+                                            f"{cfg['metering_id']}:{n_meter}", run_id))])
+        n_before = len(bus.log)
+        bus.flush()
+        bad = [m["payload"] for m in bus.log[n_before:] if m["msg_type"] == "reject"]
+        if bad:
+            logger.close()
+            raise RuntimeError(f"D56: selfish_reference rejected: {bad[:3]}")
     for k in range(T):
         t = iso[k]
         if k == 0:
@@ -880,18 +958,17 @@ def run_variant(cfg, s: Slice, part, out_dir: Path, headroom_mw=None, rounds=Non
                 rejected = {regs[m["payload"]["ref_msg_id"]]: str(m["payload"].get("code"))
                             for m in bus.log if m["msg_type"] == "reject"
                             and m["payload"].get("ref_msg_id") in regs}
-                sent = set(regs.values())
                 for j, ag in enumerate(agents):
                     aid = str(ag.id)
                     if roster_status[aid] != "active":
                         continue
+                    if aid in ex.agents:     # robustness fix (Dec 11): registered is the exchange's accepted record,
+                        continue             # so a rejected duplicate register can't drop a registered agent
                     if aid in rejected:
                         roster_status[aid] = "excluded: registration rejected"
                         roster_reason[aid] = rejected[aid]
-                    elif aid not in sent:
-                        roster_status[aid] = "excluded: never registered"
                     else:
-                        continue
+                        roster_status[aid] = "excluded: never registered"
                     act[j] = False
                     raw_agents[j].participate = False     # its battery runs its acting-alone plan, no messages
                 if not act.all():
@@ -947,6 +1024,8 @@ def run_variant(cfg, s: Slice, part, out_dir: Path, headroom_mw=None, rounds=Non
             outs, req[:, j] = ag.act(k, soc[j], v, pf)
             bus.send(outs, ag.id)
         bus.flush()
+        if ex and not act.all():
+            admit_registered(k, t, pf)
         if k in round_steps:       # D53: price rounds before the call's deadline; step k is already dispatched
             binding_gate = round_steps[k][1]
             if settle_1p and (binding_gate or ex.silent_reference):
@@ -956,45 +1035,16 @@ def run_variant(cfg, s: Slice, part, out_dir: Path, headroom_mw=None, rounds=Non
                 call = [m["payload"] for m in bus.log if m["msg_type"] == "call_nominations"
                         and m["sender"] == "exchange" and m["payload"]["binding"] == binding_gate
                         and m["payload"]["deadline_utc"] == iso[round_steps[k][0]]][-1]
-                w = call["window"]
-                a0 = iso.index(w["start_utc"])
-                a1 = T if w["end_utc"] == end_iso else iso.index(w["end_utc"])
-                reg_kw = reference_kw(bus.log, cfg, {ag.id: float(fleet.P[j]) for j, ag in enumerate(agents)})   # M5
+                # M5 cap on the exchange's accepted registrations (robustness fix, Dec 11: never the bus log's registers)
+                reg_kw = reference_kw(registered_kw(ex), cfg, {ag.id: float(fleet.P[j]) for j, ag in enumerate(agents)})
                 for j, ag in enumerate(agents):
                     if not act[j]:          # D101: no reference for an agent out of the market
                         continue
-                    bxr = ref_base_x(j, pf, k)
-                    if d62 and binding_gate:    # the same LP as selfish_site_net, kept as a Plan for D62's paths
-                        pl = selfish_plan(reg_kw[ag.id], usable[j], fleet.S0[j], pf, pv[j] - curt[j], bxr,
-                                          float(cfg["wear_usd_mwh"]), dt)
-                        q = None if pl is None else bxr + pl.d - pl.c - pl.x
-                        if paths is None:
-                            q1[j] = pl
-                    else:
-                        q = selfish_site_net(reg_kw[ag.id], usable[j], fleet.S0[j], pf, pv[j] - curt[j], bxr,
-                                             float(cfg["wear_usd_mwh"]), dt)
-                    if q is None:
-                        logger.close()
-                        raise RuntimeError(f"D56: no selfish reference plan for {ag.id} at {t}")
-                    extra = {}
-                    if ex.declared_reference:
-                        # D80: the agent's accepted declarations (as of now) cap power and floor SOC in 1p's planner;
-                        # D81: the registered-limits reference goes along, for the void rule at the closing tick
-                        pmax, floor = ex.declared_limits(ag.asset_id, iso, t)
-                        q_reg = q
-                        if not (np.all(np.isnan(pmax)) and np.all(np.isnan(floor))):
-                            q = selfish_site_net(reg_kw[ag.id], usable[j], fleet.S0[j], pf, pv[j] - curt[j],
-                                                 bxr, float(cfg["wear_usd_mwh"]), dt, np.asarray(pmax, float),
-                                                 np.asarray(floor, float))
-                        extra = {"net_kw_registered": [float(x) for x in q_reg[a0:a1]]}
-                        if q is None:   # D82 backstop: never stop the run for one agent; void its declarations here
-                            q = q_reg
-                            extra["declarations_void"] = True
+                    payload = reference_payload(j, ag, call, binding_gate, pf, k, t, reg_kw)
                     n_meter += 1
-                    meter_send([M.encode(M.make("selfish_reference", cfg["metering_id"], "exchange", t, {
-                        "asset_id": ag.asset_id, "call_id": call["call_id"], "window": w,
-                        "net_kw": [float(x) for x in q[a0:a1]], **extra}, f"{cfg['metering_id']}:{n_meter}",
-                        run_id))])
+                    meter_send([M.encode(M.make("selfish_reference", cfg["metering_id"], "exchange", t, payload,
+                                                f"{cfg['metering_id']}:{n_meter}", run_id))])
+                ref_calls[call["call_id"]] = (call, binding_gate)
                 n_before = len(bus.log)
                 bus.flush()
                 bad = [m["payload"] for m in bus.log[n_before:] if m["msg_type"] == "reject"]
@@ -1032,7 +1082,8 @@ def run_variant(cfg, s: Slice, part, out_dir: Path, headroom_mw=None, rounds=Non
                 peak[w0:w0 + len(fin["price_usd_mwh"])] = fin["price_usd_mwh"]
                 first = paths is None
                 if first:
-                    reg_kw = reference_kw(bus.log, cfg, {ag.id: float(fleet.P[j]) for j, ag in enumerate(agents)})
+                    reg_kw = reference_kw(registered_kw(ex), cfg,
+                                          {ag.id: float(fleet.P[j]) for j, ag in enumerate(agents)})
                     paths = [ModeledPaths(reg_kw[ag.id], usable[j], fleet.S0[j], pv[j] - curt[j], base_x[j],
                                           float(cfg["wear_usd_mwh"]), dt) if act[j] else None
                              for j, ag in enumerate(agents)]
@@ -1052,14 +1103,27 @@ def run_variant(cfg, s: Slice, part, out_dir: Path, headroom_mw=None, rounds=Non
                 if bad:
                     logger.close()
                     raise RuntimeError(f"D62: modeled_response rejected: {bad[:3]}")
+            if ex and not act.all():     # robustness fix: a register sent between price rounds
+                admit_registered(k, t, pf)
         lk = load[:, k]
         if dc_agents:                                   # M2b: each data center's workload as it scheduled it
             lk = lk.copy()
             for j, dag in dc_agents.items():
                 lk[j] = load[j, k] - float(dc_spec["generated"][str(dag.id)][k]) + float(dag.dc_served[k])
             load_eff[:, k] = lk
-        c, d, extra, soc = physics.step(fleet, soc, req[0], req[1], pv[:, k], curt[:, k] + req[2], lk, dt)
-        C[:, k], D[:, k], X[:, k], SOC[:, k] = c, d, req[2] + extra, soc
+        # robustness fix (Dec 11): extra curtailment is curtailment of PV the site has: at least 0 (an agent can't undo
+        # the recorded curtailment, which every reference and plan takes as given) and at most the PV left after it
+        # (the planner's own bound on x). A request outside made energy from nothing (or a load from nothing). Within
+        # CURTAIL_TOL_KW of a bound the request passes unchanged: the planner's LP returns x up to ~1e-11 kW outside
+        # its bounds (solver tolerance), and clipping that would change honest runs in the last bits
+        hi = np.maximum(pv[:, k] - curt[:, k], 0.0)
+        x_req = np.where(req[2] < -CURTAIL_TOL_KW, 0.0, np.where(req[2] > hi + CURTAIL_TOL_KW, hi, req[2]))
+        off_by = np.abs(x_req - req[2])
+        if np.any(off_by > 0):
+            n_clip += int(np.sum(off_by > 0))
+            max_clip = max(max_clip, float(np.max(off_by)))
+        c, d, extra, soc = physics.step(fleet, soc, req[0], req[1], pv[:, k], curt[:, k] + x_req, lk, dt)
+        C[:, k], D[:, k], X[:, k], SOC[:, k] = c, d, x_req + extra, soc
         site_net = pv[:, k] - curt[:, k] - X[:, k] + d - c - lk
         for j, ag in enumerate(agents):
             if ex is not None and not act[j]:     # D101: the exchange gets no telemetry for an agent out of the market
@@ -1071,6 +1135,9 @@ def run_variant(cfg, s: Slice, part, out_dir: Path, headroom_mw=None, rounds=Non
             meter_send([M.encode(M.make("telemetry", cfg["metering_id"], "exchange", t, payload,
                                       f"{cfg['metering_id']}:{n_meter}", run_id))])
         bus.flush()
+    if n_clip:
+        print(f"  curtailment requests clipped to [0, available PV]: {n_clip} agent-steps, largest {max_clip:.6g} kW",
+              flush=True)
     if d62:      # D62: the metering service relays the real-time prices the guarantee is valued at
         n_meter += 1
         meter_send([M.encode(M.make("rt_price", cfg["metering_id"], "exchange", end_iso, {

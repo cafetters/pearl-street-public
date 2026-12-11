@@ -208,7 +208,8 @@ without it the exchange uses its own stand-in values. The rules:
   | `after_gate_closure` | sent after the call's deadline |
   | `not_registered` | not registered |
   | `unauthorized_sender` | wrong agent or owner |
-  | `bad_message` | wrong call, zone, window or step count |
+  | `bad_message` | wrong call, zone, window or step count; or a date or outage window more than 366 days from the exchange's clock |
+  | `internal_error` | the exchange could not process this message and did not apply it; nothing else changes |
 
 - **Not supported here:** deregistering, more than one battery, sending to other agents, and anything outside the tool list.
 - **Concurrency:** the platform serializes every tool call, so two clients of one entity can't commit the same kW twice (tested with racing threads).

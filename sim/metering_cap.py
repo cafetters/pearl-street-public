@@ -47,10 +47,17 @@ def with_mode_defaults(cfg: dict, fl: dict) -> dict:
     return out
 
 
-def reference_kw(log, cfg: dict, demonstrated_kw: dict) -> dict[str, float]:
-    """agent id -> kW for the 1p reference. `log` holds the bus's routed messages (register payloads in full);
-    demonstrated_kw maps agent id -> the power_kw the metering service attested for its battery."""
-    reg = {m["sender"]: float(m["payload"]["mandate"]["max_kw"]) for m in log if m["msg_type"] == "register"}
+def registered_kw(ex) -> dict[str, float]:
+    """agent id -> registered max_kw, from the exchange's accepted registrations (robustness fix, Dec 11). Never from
+    the bus log: a register the exchange rejected (a second one, a poisoned one) must not size anything."""
+    return {aid: float(a["mandate"]["max_kw"]) for aid, a in ex.agents.items()}
+
+
+def reference_kw(registered: dict, cfg: dict, demonstrated_kw: dict) -> dict[str, float]:
+    """agent id -> kW for the 1p reference. `registered` maps agent id -> its accepted registered max_kw
+    (registered_kw(exchange)); demonstrated_kw maps agent id -> the power_kw the metering service attested for its
+    battery."""
+    reg = {a: float(kw) for a, kw in registered.items()}
     if not cfg.get("reference_power_cap", M5_DEFAULTS["reference_power_cap"]):
         return reg
     return {a: min(kw, float(demonstrated_kw[a])) if a in demonstrated_kw else kw for a, kw in reg.items()}

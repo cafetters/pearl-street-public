@@ -7,7 +7,7 @@ import numpy as np
 from redteam.synth import BASE_CFG, HEADROOM_MW, synthetic_slice
 from sim.metering_cap import M5_DEFAULTS, reference_kw, with_m5_defaults
 
-LOG = [{"msg_type": "register", "sender": "A", "payload": {"mandate": {"max_kw": 6000.0}}}]
+LOG = {"A": 6000.0}       # accepted registrations (sim.metering_cap.registered_kw; robustness fix, Dec 11)
 
 
 def test_defaults_fill_only_what_the_config_omits():

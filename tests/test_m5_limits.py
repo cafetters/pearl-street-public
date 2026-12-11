@@ -55,8 +55,7 @@ def test_replay_reads_the_flag_from_the_header():
 
 
 def test_metering_reference_cap():
-    log = [{"msg_type": "register", "sender": "A", "payload": {"mandate": {"max_kw": 300.0}}},
-           {"msg_type": "register", "sender": "B", "payload": {"mandate": {"max_kw": 50.0}}}]
+    log = {"A": 300.0, "B": 50.0}       # accepted registrations (sim.metering_cap.registered_kw; robustness fix)
     demo = {"A": 100.0, "B": 60.0}
     assert reference_kw(log, {}, demo) == {"A": 100.0, "B": 50.0}                       # default on (D-a)
     assert reference_kw(log, {"reference_power_cap": True}, demo) == {"A": 100.0, "B": 50.0}
